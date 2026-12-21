@@ -1,0 +1,387 @@
+using System.Diagnostics;
+using System.Text.Json;
+using Wurge.Core.Ai;
+using Wurge.Core.Cleaning;
+using Wurge.Core.Models;
+using Wurge.Core.Safety;
+using Wurge.Core.Scanning;
+using Wurge.Core.Scanning.Apps;
+using Wurge.Core.Scanning.Caches;
+using Wurge.Core.Scanning.Files;
+using Wurge.Core.Util;
+
+namespace Wurge.Core;
+
+public sealed record StepUpdate(ScanStep Step, string Phase)
+{
+    /// <summary>waiting, scanning, ready, idle.</summary>
+    public string Phase { get; init; } = Phase;
+    public IReadOnlyList<ScanItem>? Items { get; init; }
+    public IReadOnlyList<InstalledApp>? Apps { get; init; }
+    public IReadOnlyList<CommandLineTool>? Tools { get; init; }
+    public IReadOnlyList<MapTile>? Tiles { get; init; }
+    public IReadOnlyList<DuplicateGroup>? Duplicates { get; init; }
+    public LText? Error { get; init; }
+    public int? Asked { get; init; }
+    public DateTime? At { get; init; }
+}
+
+public sealed record AppPlan(InstalledApp App, bool Running, IReadOnlyList<ScanItem> Leftovers);
+public sealed record DiskInfo(string Root, long Total, long Free);
+
+/// <summary>Everything the window, the tray and the command line do goes through here. No UI types.</summary>
+public sealed class Engine
+{
+    readonly string dataFolder;
+    readonly KnownPaths paths;
+    readonly DeletionSafety safety;
+    readonly IRecycleBin bin;
+    readonly Cleaner cleaner;
+    readonly JsonFile<Settings> settings;
+    readonly JsonFile<History> history;
+    readonly AppCacheScanner caches = new();
+    readonly DevToolScanner devTools = new();
+    readonly LargeFileScanner largeFiles = new();
+    readonly LeftoverScanner leftovers = new();
+    readonly InstalledAppScanner appScanner = new();
+    readonly CommandLineToolScanner toolScanner = new();
+    readonly AiScanner ai;
+
+    readonly Lock gate = new();
+    readonly SemaphoreSlim scanning = new(1, 1), cleaning = new(1, 1);
+    readonly Dictionary<ScanStep, StepUpdate> state = [];
+    readonly Dictionary<string, ScanItem> planned = new(StringComparer.Ordinal);
+    CancellationTokenSource stop = new();
+
+    public OpenCodeClient OpenCode { get; }
+    public event Action<string, object?>? Event;
+
+    public static string DefaultDataFolder => Path.Combine(KnownPaths.Current.LocalAppData, "Wurge");
+
+    public Engine(string? dataFolder = null, KnownPaths? paths = null, IRecycleBin? bin = null, OpenCodeClient? openCode = null)
+    {
+        this.dataFolder = dataFolder ?? DefaultDataFolder;
+        this.paths = paths ?? KnownPaths.Current;
+        this.bin = bin ?? new RecycleBin();
+        safety = new(this.paths);
+        cleaner = new(safety, this.bin);
+        settings = new(Path.Combine(this.dataFolder, "settings.json"), () => new());
+        history = new(Path.Combine(this.dataFolder, "history.json"), () => new());
+        OpenCode = openCode ?? OpenCodeClient.Detect(Path.Combine(this.dataFolder, "ai"));
+        ai = new(OpenCode, safety);
+    }
+
+    public Settings Settings => settings.Value;
+    public History History => history.Value;
+    public string Lang => Settings.EffectiveLanguage;
+    public bool IsCleaning => cleaning.CurrentCount == 0;
+
+    public DiskInfo Disk()
+    {
+        var root = Path.GetPathRoot(paths.Windows)!;
+        try { var d = new DriveInfo(root); return new(root, d.TotalSize, d.TotalFreeSpace); } catch { return new(root, 0, 0); }
+    }
+
+    public long BinBytes() => bin.TotalBytes();
+
+    /// <summary>Applies only the fields present in the patch.</summary>
+    public Settings Patch(JsonElement patch) => settings.Update(s =>
+    {
+        var node = JsonSerializer.SerializeToNode(s, Json.Options)!.AsObject();
+        foreach (var p in patch.EnumerateObject()) node[p.Name] = System.Text.Json.Nodes.JsonNode.Parse(p.Value.GetRawText());
+        var changed = node.Deserialize<Settings>(Json.Options)!;
+        // The first scheduled clean comes one full period after switching it on.
+        return changed.AutoClean && !s.AutoClean ? changed with { LastAutoClean = DateTime.Now } : changed;
+    });
+
+    public ScanContext Context(Action<ScanItem>? found = null)
+    {
+        var s = Settings;
+        return new()
+        {
+            Paths = paths, Excluded = s.Excluded, ExtraFolders = s.ExtraFolders,
+            StaleProjectMonths = s.StaleProjectMonths, LargeFileMinBytes = s.LargeFileMinBytes, OnFound = found,
+        };
+    }
+
+    public StepUpdate? StateOf(ScanStep step) { lock (gate) return state.GetValueOrDefault(step); }
+
+    void Publish(StepUpdate u) { lock (gate) state[u.Step] = u; Event?.Invoke("step", u); }
+    void Phase(ScanStep step, string phase) => Event?.Invoke("step", new StepUpdate(step, phase));
+
+    // ---- Scanning -------------------------------------------------------
+
+    public void Stop() { lock (gate) { stop.Cancel(); stop = new(); } }
+
+    public async Task ScanAsync(IReadOnlyList<ScanStep> steps)
+    {
+        foreach (var s in steps) Phase(s, "waiting");
+        CancellationToken ct;
+        lock (gate) ct = stop.Token;
+        var left = new Queue<ScanStep>(steps);
+        try
+        {
+            await scanning.WaitAsync(ct);
+            try
+            {
+                while (left.TryPeek(out var step))
+                {
+                    ct.ThrowIfCancellationRequested();
+                    Phase(step, "scanning");
+                    try { Publish(await Task.Run(() => RunStep(step, ct), ct)); }
+                    catch (OperationCanceledException) { throw; }
+                    catch (Exception e)
+                    {
+                        Publish(new(step, "ready") { Items = [], At = DateTime.Now, Error = new("The scan stopped: " + e.Message, "Tarama durdu: " + e.Message) });
+                    }
+                    Record(step);
+                    left.Dequeue();
+                }
+            }
+            finally { scanning.Release(); }
+        }
+        catch (OperationCanceledException) { foreach (var s in left) Phase(s, "idle"); }
+    }
+
+    async Task<StepUpdate> RunStep(ScanStep step, CancellationToken ct)
+    {
+        var context = Context();
+        switch (step)
+        {
+            case ScanStep.Caches: return Items(step, await caches.ScanAsync(context, ct));
+            case ScanStep.DevTools: return Items(step, await devTools.ScanAsync(context, ct));
+            case ScanStep.LargeFiles:
+                var files = await largeFiles.ScanAsync(context, ct);
+                return Items(step, files) with { Duplicates = await new DuplicateFinder().FindAsync(files, ct) };
+            case ScanStep.Apps: return new(step, "ready") { Apps = await appScanner.ScanAsync(ct), At = DateTime.Now };
+            case ScanStep.Leftovers: return Items(step, await leftovers.ScanAsync(context, ct));
+            case ScanStep.CommandLineTools: return new(step, "ready") { Tools = await toolScanner.ScanAsync(paths, ct), At = DateTime.Now };
+            case ScanStep.EverythingElse:
+                var tiles = await new DiskMapBuilder().BuildAsync(Disk().Root, paths, CountedPaths(), ct);
+                return new(step, "ready") { Tiles = tiles, At = DateTime.Now };
+            case ScanStep.Ai: return await RunAi(context, ct);
+            default: throw new ArgumentOutOfRangeException(nameof(step));
+        }
+    }
+
+    static StepUpdate Items(ScanStep step, IReadOnlyList<ScanItem> items) => new(step, "ready") { Items = items, At = DateTime.Now };
+
+    List<string> CountedPaths()
+    {
+        lock (gate)
+            return [.. state.Values.Where(s => s.Step is not ScanStep.Ai && s.Items is not null).SelectMany(s => s.Items!).SelectMany(i => i.Paths),
+                .. state.Values.Where(s => s.Apps is not null).SelectMany(s => s.Apps!).Select(a => a.InstallLocation).OfType<string>()];
+    }
+
+    async Task<StepUpdate> RunAi(ScanContext context, CancellationToken ct)
+    {
+        void Log(string line) => Event?.Invoke("aiLog", line);
+        if (OpenCode.Executable is null)
+            return Items(ScanStep.Ai, []) with { Error = new("opencode isn't installed on this PC.", "Bu bilgisayarda opencode yüklü değil.") };
+        if (!Settings.AiConsent)
+            return Items(ScanStep.Ai, []) with { Error = new("Allow the AI scan first.", "Önce yapay zekâ taramasına izin verin.") };
+        // Leave out what the rules already offer.
+        var known = new List<string>();
+        foreach (var (step, scanner) in new (ScanStep, IItemScanner)[] { (ScanStep.Caches, caches), (ScanStep.DevTools, devTools) })
+            known.AddRange((StateOf(step)?.Items ?? await scanner.ScanAsync(context, ct)).SelectMany(i => i.Paths));
+        var model = Settings.AiModel;
+        if (model is null)
+        {
+            model = (await OpenCode.ModelsAsync(ct)).FirstOrDefault(m => m.Free)?.Id;
+            if (model is null) return Items(ScanStep.Ai, []) with { Error = new("opencode lists no free model right now. Pick one in the model menu.", "opencode şu anda ücretsiz model listelemiyor. Model menüsünden birini seçin.") };
+        }
+        var result = await ai.ScanAsync(context, known, model, Lang, Log, ct);
+        return Items(ScanStep.Ai, result.Items) with { Error = result.Error, Asked = result.Asked };
+    }
+
+    bool OnSystemDrive(string? path) => string.IsNullOrEmpty(path) || path.StartsWith(Path.GetPathRoot(paths.Windows)!, StringComparison.OrdinalIgnoreCase);
+
+    void Record(ScanStep step)
+    {
+        var u = StateOf(step);
+        if (u is null || u.Error is not null) return;
+        var record = u.Items is { } items ? new StepRecord(DateTime.Now, items.Count, items.Sum(i => i.SizeBytes), items.Where(i => i.Safety == SafetyLevel.Safe).Sum(i => i.SizeBytes),
+                items.Where(i => OnSystemDrive(i.Paths[0])).Sum(i => i.SizeBytes))
+            : u.Apps is { } apps ? new(DateTime.Now, apps.Count, apps.Sum(a => a.SizeBytes), 0, apps.Where(a => OnSystemDrive(a.InstallLocation)).Sum(a => a.SizeBytes))
+            : u.Tools is { } tools ? new(DateTime.Now, tools.Count, tools.Sum(t => t.SizeBytes), 0) : null;
+        if (record is not null) settings.Update(s => s with { LastScan = new(s.LastScan) { [step.ToString()] = record } });
+    }
+
+    // ---- Cleaning -------------------------------------------------------
+
+    IReadOnlyList<ScanItem> Find(IEnumerable<string> ids)
+    {
+        lock (gate)
+        {
+            var all = state.Values.Where(s => s.Items is not null).SelectMany(s => s.Items!).Concat(planned.Values)
+                .GroupBy(i => i.Id).ToDictionary(g => g.Key, g => g.First());
+            return [.. ids.Distinct().Select(id => all.GetValueOrDefault(id)).OfType<ScanItem>()];
+        }
+    }
+
+    bool StillOffered(ScanItem item, string path)
+    {
+        var context = Context();
+        if (context.IsExcluded(path)) return false;
+        return item.Gate switch
+        {
+            DeletionGate.Cache => caches.StillOffers(path, context) || devTools.StillOffers(path, context),
+            DeletionGate.ProjectArtifact => devTools.StillOffers(path, context),
+            DeletionGate.UserFile or DeletionGate.AiModel => largeFiles.StillOffers(path, context),
+            DeletionGate.AppLeftover => leftovers.StillOffers(path, context),
+            DeletionGate.AiSuggestion => AiScanner.MayOffer(path, context),
+            _ => false,
+        };
+    }
+
+    static HashSet<string> RunningProcesses()
+    {
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var p in Process.GetProcesses()) using (p) names.Add(p.ProcessName);
+        return names;
+    }
+
+    /// <summary>Ids of picks whose app is open, with that app's process name.</summary>
+    public IReadOnlyDictionary<string, string> InUse(IEnumerable<string> ids)
+    {
+        var running = RunningProcesses();
+        return Find(ids).Select(i => (i.Id, Owner: i.OwnerProcesses.FirstOrDefault(running.Contains)))
+            .Where(x => x.Owner is not null).ToDictionary(x => x.Id, x => x.Owner!);
+    }
+
+    public async Task<CleanReport> CleanAsync(IReadOnlyList<string> ids, string source)
+    {
+        await cleaning.WaitAsync();
+        try
+        {
+            var items = Find(ids);
+            // One click and the schedule take Safe items only, whatever the caller asked for.
+            if (source is "safe" or "scheduled") items = [.. items.Where(i => i.Safety == SafetyLevel.Safe && i.Gate is DeletionGate.Cache or DeletionGate.ProjectArtifact)];
+            if (source is "scheduled") { var running = RunningProcesses(); items = [.. items.Where(i => !i.OwnerProcesses.Any(running.Contains))]; }
+            var report = await Task.Run(() => cleaner.Clean(items, source, Lang, StillOffered, p => Event?.Invoke("cleanProgress", p)));
+            Remember(report);
+            Forget(items);
+            return report;
+        }
+        finally { cleaning.Release(); }
+    }
+
+    void Remember(CleanReport report)
+    {
+        if (report.Moved.Count == 0 && report.Failed.Count == 0) return;
+        history.Update(h => h with { LifetimeBytes = h.LifetimeBytes + report.BytesMoved, Entries = [report, .. h.Entries.Take(199)] });
+    }
+
+    /// <summary>Rows whose paths are gone leave the lists; what stayed is measured again.</summary>
+    void Forget(IReadOnlyList<ScanItem> cleaned)
+    {
+        var ids = cleaned.Select(i => i.Id).ToHashSet();
+        List<StepUpdate> changed = [];
+        lock (gate)
+        {
+            foreach (var id in ids) planned.Remove(id);
+            foreach (var (step, u) in state.ToList())
+            {
+                if (u.Items is null || !u.Items.Any(i => ids.Contains(i.Id))) continue;
+                var items = new List<ScanItem>();
+                foreach (var i in u.Items)
+                {
+                    if (!ids.Contains(i.Id)) { items.Add(i); continue; }
+                    var left = i.Paths.Where(p => File.Exists(p) || Directory.Exists(p)).ToList();
+                    if (left.Count == 0) continue;
+                    var size = left.Sum(p => FolderSizer.Measure(p).Bytes);
+                    if (size >= 1_000_000) items.Add(i with { Paths = left, SizeBytes = size });
+                }
+                var present = items.Select(i => i.Id).ToHashSet();
+                changed.Add(state[step] = u with
+                {
+                    Items = items,
+                    Duplicates = u.Duplicates?.Select(d => d with { ItemIds = [.. d.ItemIds.Where(present.Contains)] }).Where(d => d.ItemIds.Count > 1).ToList(),
+                });
+            }
+        }
+        foreach (var u in changed) { Record(u.Step); Event?.Invoke("step", u); }
+    }
+
+    public void ClearHistory() => history.Update(h => h with { Entries = [] });
+
+    // ---- Uninstalling ---------------------------------------------------
+
+    public async Task<IReadOnlyList<AppPlan>> PlanUninstallAsync(IReadOnlyList<string> ids)
+    {
+        var apps = StateOf(ScanStep.Apps)?.Apps ?? await appScanner.ScanAsync(default);
+        var running = RunningProcesses();
+        return await Task.Run(() =>
+        {
+            var plans = new List<AppPlan>();
+            foreach (var app in apps.Where(a => ids.Contains(a.Id)))
+            {
+                var found = leftovers.FindForApp(app, apps, Context(), default);
+                lock (gate) foreach (var i in found) planned[i.Id] = i;
+                var exe = app.IconPath is { } icon && icon.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? Path.GetFileNameWithoutExtension(icon) : null;
+                plans.Add(new(app, exe is not null && running.Contains(exe), found));
+            }
+            return plans;
+        });
+    }
+
+    /// <summary>Runs the app's own uninstaller; only when the app is really gone do the ticked leftovers move to the bin.</summary>
+    public async Task<CleanReport> UninstallAsync(string appId, IReadOnlyList<string> leftoverIds)
+    {
+        await cleaning.WaitAsync();
+        try
+        {
+            var app = StateOf(ScanStep.Apps)?.Apps?.FirstOrDefault(a => a.Id == appId) ?? throw new InvalidOperationException("Unknown app");
+            var clock = Stopwatch.StartNew();
+            Event?.Invoke("cleanProgress", new CleanProgress(0, 1, app.Name, 0));
+            var result = await new AppUninstaller().RunAsync(app, default);
+            CleanReport report;
+            if (result.Outcome != UninstallOutcome.Removed)
+                report = new CleanReport { Source = "uninstall", Seconds = clock.Elapsed.TotalSeconds, Failed = [new(app.Name, app.InstallLocation ?? "", app.SizeBytes, result.Message)] };
+            else
+            {
+                if (StateOf(ScanStep.Apps) is { Apps: { } apps } u) Publish(u with { Apps = [.. apps.Where(a => a.Id != appId)] });
+                var items = Find(leftoverIds);
+                var cleaned = await Task.Run(() => cleaner.Clean(items, "uninstall", Lang, StillOffered, p => Event?.Invoke("cleanProgress", p)));
+                Forget(items);
+                report = cleaned with { Seconds = clock.Elapsed.TotalSeconds, Moved = [new(app.Name, app.InstallLocation ?? "", app.SizeBytes), .. cleaned.Moved] };
+            }
+            Remember(report);
+            return report;
+        }
+        finally { cleaning.Release(); }
+    }
+
+    public async Task<IReadOnlyList<(string Name, bool Ok, string Output)>> RemoveToolsAsync(IReadOnlyList<string> ids)
+    {
+        var results = new List<(string, bool, string)>();
+        foreach (var tool in (StateOf(ScanStep.CommandLineTools)?.Tools ?? []).Where(t => ids.Contains(t.Id)).ToList())
+        {
+            var (ok, output) = await toolScanner.RemoveAsync(tool, default);
+            results.Add((tool.Name, ok, output));
+        }
+        await ScanAsync([ScanStep.CommandLineTools]);
+        return results;
+    }
+
+    // ---- Schedule -------------------------------------------------------
+
+    public DateTime? NextAutoClean()
+    {
+        var s = Settings;
+        if (!s.AutoClean) return null;
+        var last = s.LastAutoClean ?? DateTime.Now;
+        return s.AutoCleanEvery switch { "daily" => last.AddDays(1), "weekly" => last.AddDays(7), _ => last.AddMonths(1) };
+    }
+
+    /// <summary>Called by the tray every few minutes. Returns a report when a clean was due and ran.</summary>
+    public async Task<CleanReport?> RunScheduleIfDueAsync()
+    {
+        if (NextAutoClean() is not { } next || next > DateTime.Now || IsCleaning) return null;
+        await ScanAsync([ScanStep.Caches, ScanStep.DevTools]);
+        var ids = new[] { ScanStep.Caches, ScanStep.DevTools }.SelectMany(s => StateOf(s)?.Items ?? []).Select(i => i.Id).ToList();
+        var report = await CleanAsync(ids, "scheduled");
+        settings.Update(s => s with { LastAutoClean = DateTime.Now });
+        return report;
+    }
+}

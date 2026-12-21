@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Wurge.App/Wurge.App.csproj" />
+    <Project Path="src/Wurge.Cli/Wurge.Cli.csproj" />
+    <Project Path="src/Wurge.Core/Wurge.Core.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Wurge.Tests/Wurge.Tests.csproj" />
+  </Folder>
+</Solution>
