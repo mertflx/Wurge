@@ -18,16 +18,17 @@ public sealed partial class OpenCodeClient(string workFolder, string? executable
     /// <summary>
     /// Folder names reach the model, and a folder can be named anything. So the agent gets no tools at all:
     /// whatever a name says, it can only answer with text.
+    /// opencode 1 knows only "permission" and refuses to start when it sees version 2's "permissions".
     /// </summary>
-    const string Config = """
+    internal static string Config(bool version1) => $$"""
         {
           "$schema": "https://opencode.ai/config.json",
           "share": "disabled",
           "permission": {
+            "*": "deny",
             "bash": "deny", "edit": "deny", "read": "deny", "glob": "deny", "grep": "deny", "list": "deny",
             "webfetch": "deny", "websearch": "deny", "task": "deny", "skill": "deny", "external_directory": "deny"
-          },
-          "permissions": [{ "action": "*", "resource": "*", "effect": "deny" }]
+          }{{(version1 ? "" : ",\n  \"permissions\": [{ \"action\": \"*\", \"resource\": \"*\", \"effect\": \"deny\" }]")}}
         }
         """;
 
@@ -88,10 +89,22 @@ public sealed partial class OpenCodeClient(string workFolder, string? executable
 
     public static string CommandLine(string model) => $"opencode run --agent plan --format json --title Wurge -m {model}";
 
+    bool? _version1;
+
+    async Task<bool> IsVersion1Async(CancellationToken ct)
+    {
+        if (_version1 is { } known) return known;
+        var (_, output) = await RunAsync(["--version"], null, TimeSpan.FromSeconds(30), ct);
+        return (_version1 = Version1().IsMatch(output)).Value;
+    }
+
+    [GeneratedRegex(@"^\s*(opencode\s+)?v?[01]\.\d+\.\d+", RegexOptions.IgnoreCase | RegexOptions.Multiline)]
+    private static partial Regex Version1();
+
     public async Task<OpenCodeReply> AskAsync(string model, string prompt, Action<string>? log, CancellationToken ct)
     {
         Directory.CreateDirectory(workFolder);
-        await File.WriteAllTextAsync(Path.Combine(workFolder, "opencode.json"), Config, ct);
+        await File.WriteAllTextAsync(Path.Combine(workFolder, "opencode.json"), Config(await IsVersion1Async(ct)), ct);
         var text = new StringBuilder();
         OpenCodeReply? error = null;
         var (code, output) = await RunAsync(["run", "--agent", "plan", "--format", "json", "--title", "Wurge", "-m", model, prompt], line =>
@@ -123,8 +136,10 @@ public sealed partial class OpenCodeClient(string workFolder, string? executable
                     return (root.GetProperty("part").GetProperty("text").GetString(), null);
                 case "error":
                     var e = root.GetProperty("error");
-                    var message = e.TryGetProperty("message", out var m) ? m.GetString() ?? "" : "";
-                    var limited = e.TryGetProperty("status", out var s) && s.ValueKind == JsonValueKind.Number && s.GetInt32() == 429;
+                    // Version 1 puts the details one level deeper, under "data".
+                    var data = e.TryGetProperty("data", out var d) && d.ValueKind == JsonValueKind.Object ? d : e;
+                    var message = data.TryGetProperty("message", out var m) ? m.GetString() ?? "" : "";
+                    var limited = (data.TryGetProperty("status", out var s) || data.TryGetProperty("statusCode", out s)) && s.ValueKind == JsonValueKind.Number && s.GetInt32() == 429;
                     TimeSpan? retry = null;
                     foreach (var holder in new[] { root, e })
                         if (holder.TryGetProperty("retryAfterMs", out var r) && r.ValueKind == JsonValueKind.Number) retry = TimeSpan.FromMilliseconds(r.GetDouble());

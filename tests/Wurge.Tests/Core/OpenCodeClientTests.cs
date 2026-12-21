@@ -7,12 +7,16 @@ namespace Wurge.Tests.Core;
 /// <summary>A .cmd that stands in for opencode: it writes down its first arguments and prints a canned reply.</summary>
 static class FakeOpenCode
 {
-    public static string Create(TestTree tree, params string[] lines)
+    public static string Create(TestTree tree, params string[] lines) => Create(tree, "opencode v2.0.32", lines);
+
+    public static string CreateVersion(TestTree tree, string version, params string[] lines) => Create(tree, version, lines);
+
+    static string Create(TestTree tree, string version, string[] lines)
     {
         var folder = Directory.CreateDirectory(Path.Combine(tree.Root, "fake-" + Guid.NewGuid().ToString("N"))).FullName;
         File.WriteAllLines(Path.Combine(folder, "reply.txt"), lines);
         var cmd = Path.Combine(folder, "fake.cmd");
-        File.WriteAllText(cmd, "@echo off\r\n>args.txt echo %1 %2 %3 %4 %5 %6 %7 %8 %9\r\ntype \"%~dp0reply.txt\"\r\n");
+        File.WriteAllText(cmd, "@echo off\r\nif \"%~1\"==\"--version\" (echo " + version + "& exit /b)\r\n>args.txt echo %1 %2 %3 %4 %5 %6 %7 %8 %9\r\ntype \"%~dp0reply.txt\"\r\n");
         return cmd;
     }
 
@@ -48,6 +52,7 @@ public sealed class OpenCodeClientTests : IDisposable
     [InlineData("""{"type":"error","error":{"status":429,"retryAfterMs":90000}}""", 2)]
     [InlineData("""{"type":"error","retryAfterMs":600000,"error":{"status":429}}""", 10)]
     [InlineData("""{"type":"error","error":{"status":429}}""", null)]
+    [InlineData("""{"type":"error","error":{"name":"APIError","data":{"message":"slow down","statusCode":429}}}""", null)]
     public void ParseEvent_knows_the_free_limit(string line, int? minutes)
     {
         var error = OpenCodeClient.ParseEvent(line).Error!;
@@ -96,6 +101,21 @@ public sealed class OpenCodeClientTests : IDisposable
         Assert.Null(reply.Error);
         Assert.Equal("[1,2] ş", reply.Text);
         Assert.Equal("run --agent plan --format json --title Wurge -m opencode/x-free", File.ReadAllText(Path.Combine(Work, "args.txt")).Trim());
+    }
+
+    [Theory]
+    [InlineData("1.18.30", true)]
+    [InlineData("0.9.1", true)]
+    [InlineData("opencode v2.0.32", false)]
+    [InlineData("opencode v10.1.0", false)]
+    public async Task AskAsync_writes_a_config_the_installed_version_accepts_and_denies_every_tool(string version, bool version1)
+    {
+        var exe = FakeOpenCode.CreateVersion(tree, version, FakeOpenCode.TextEvent("ok"));
+        Assert.Equal("ok", (await new OpenCodeClient(Work, exe).AskAsync("opencode/x-free", "hello there", null, default)).Text);
+        using var config = JsonDocument.Parse(File.ReadAllText(Path.Combine(Work, "opencode.json")));
+        Assert.Equal("deny", config.RootElement.GetProperty("permission").GetProperty("*").GetString());
+        Assert.Equal(!version1, config.RootElement.TryGetProperty("permissions", out var rules));
+        if (!version1) Assert.Equal("deny", rules[0].GetProperty("effect").GetString());
     }
 
     [Fact]
