@@ -21,10 +21,15 @@ public sealed record StepUpdate(ScanStep Step, string Phase)
     public IReadOnlyList<CommandLineTool>? Tools { get; init; }
     public IReadOnlyList<MapTile>? Tiles { get; init; }
     public IReadOnlyList<DuplicateGroup>? Duplicates { get; init; }
+    /// <summary>Copies too small for the Large Files list, named by Duplicates.</summary>
+    public IReadOnlyList<ScanItem>? Extras { get; init; }
     public LText? Error { get; init; }
     public int? Asked { get; init; }
     public DateTime? At { get; init; }
 }
+
+/// <summary>What a running scan is doing: which step of which plan, and where on the disk.</summary>
+public sealed record ScanStatus(bool Running, ScanStep Step, IReadOnlyList<ScanStep> Plan, string? Path, int Folders, int Seconds, bool Comparing);
 
 public sealed record AppPlan(InstalledApp App, bool Running, IReadOnlyList<ScanItem> Leftovers);
 
@@ -54,6 +59,12 @@ public sealed class Engine
     /// <summary>Which scan asked for each step last.</summary>
     readonly Dictionary<ScanStep, int> queuedBy = [];
     int scans;
+    readonly Stopwatch scanClock = new();
+    ScanStep running;
+    IReadOnlyList<ScanStep> plan = [];
+    int folders;
+    long told;
+    volatile bool comparing;
 
     public OpenCodeClient OpenCode { get; }
     public event Action<string, object?>? Event;
@@ -142,9 +153,15 @@ public sealed class Engine
             await scanning.WaitAsync(ct);
             try
             {
+                plan = steps;
+                folders = 0;
+                scanClock.Restart();
                 while (left.TryPeek(out var step))
                 {
                     ct.ThrowIfCancellationRequested();
+                    running = step;
+                    comparing = false;
+                    Tell(null);
                     Phase(step, "scanning");
                     try { Publish(await Task.Run(() => RunStep(step, ct), ct)); }
                     catch (OperationCanceledException) { throw; }
@@ -156,7 +173,11 @@ public sealed class Engine
                     left.Dequeue();
                 }
             }
-            finally { scanning.Release(); }
+            finally
+            {
+                Event?.Invoke("scanStatus", new ScanStatus(false, running, plan, null, folders, (int)scanClock.Elapsed.TotalSeconds, false));
+                scanning.Release();
+            }
         }
         catch (OperationCanceledException)
         {
@@ -167,23 +188,39 @@ public sealed class Engine
         }
     }
 
+    void Tell(string? path) => Event?.Invoke("scanStatus", new ScanStatus(true, running, plan, path, folders, (int)scanClock.Elapsed.TotalSeconds, comparing));
+
+    /// <summary>Called for every folder a scan reads; the screen hears about it a few times a second.</summary>
+    void Visiting(string path)
+    {
+        Interlocked.Increment(ref folders);
+        var now = Environment.TickCount64;
+        var last = Interlocked.Read(ref told);
+        if (now - last >= 250 && Interlocked.CompareExchange(ref told, now, last) == last) Tell(path);
+    }
+
     async Task<StepUpdate> RunStep(ScanStep step, CancellationToken ct)
     {
-        var context = Context();
+        var context = Context() with { Visiting = Visiting };
         switch (step)
         {
             case ScanStep.Caches: return Items(step, await caches.ScanAsync(context, ct));
             case ScanStep.DevTools: return Items(step, await devTools.ScanAsync(context with { OnFound = Arriving(step) }, ct));
             case ScanStep.LargeFiles:
-                var files = await largeFiles.ScanAsync(context, ct);
+                var small = new List<ScanItem>();
+                var files = await largeFiles.ScanAsync(context with { SmallFile = small.Add }, ct);
                 // The list shows at once; reading file contents for duplicates can take minutes on a hard disk.
                 Publish(Items(step, files));
-                return Items(step, files) with { Duplicates = await new DuplicateFinder().FindAsync(files, ct) };
+                comparing = true;
+                var groups = await new DuplicateFinder().FindAsync([.. files, .. small], ct, Visiting);
+                var named = groups.SelectMany(g => g.ItemIds).ToHashSet();
+                var listed = files.Select(f => f.Id).ToHashSet();
+                return Items(step, files) with { Duplicates = groups, Extras = [.. small.Where(i => named.Contains(i.Id) && !listed.Contains(i.Id))] };
             case ScanStep.Apps: return new(step, "ready") { Apps = await appScanner.ScanAsync(ct), At = DateTime.Now };
             case ScanStep.Leftovers: return Items(step, await leftovers.ScanAsync(context, ct));
             case ScanStep.CommandLineTools: return new(step, "ready") { Tools = await toolScanner.ScanAsync(paths, ct), At = DateTime.Now };
             case ScanStep.EverythingElse:
-                var tiles = await new DiskMapBuilder().BuildAsync(Disk().Root, paths, CountedPaths(), ct);
+                var tiles = await new DiskMapBuilder().BuildAsync(Disk().Root, paths, CountedPaths(), ct, Visiting);
                 return new(step, "ready") { Tiles = tiles, At = DateTime.Now };
             case ScanStep.Ai: return await RunAi(context, ct);
             default: throw new ArgumentOutOfRangeException(nameof(step));
@@ -251,7 +288,7 @@ public sealed class Engine
     {
         lock (gate)
         {
-            var all = state.Values.Where(s => s.Items is not null).SelectMany(s => s.Items!).Concat(planned.Values)
+            var all = state.Values.SelectMany(s => (s.Items ?? []).Concat(s.Extras ?? [])).Concat(planned.Values)
                 .GroupBy(i => i.Id).ToDictionary(g => g.Key, g => g.First());
             return [.. ids.Distinct().Select(id => all.GetValueOrDefault(id)).OfType<ScanItem>()];
         }
@@ -322,7 +359,7 @@ public sealed class Engine
             foreach (var id in ids) planned.Remove(id);
             foreach (var (step, u) in state.ToList())
             {
-                if (u.Items is null || !u.Items.Any(i => ids.Contains(i.Id))) continue;
+                if (u.Items is null || !u.Items.Concat(u.Extras ?? []).Any(i => ids.Contains(i.Id))) continue;
                 var items = new List<ScanItem>();
                 foreach (var i in u.Items)
                 {
@@ -332,10 +369,12 @@ public sealed class Engine
                     var size = left.Sum(p => FolderSizer.Measure(p).Bytes);
                     if (size >= 1_000_000) items.Add(i with { Paths = left, SizeBytes = size });
                 }
-                var present = items.Select(i => i.Id).ToHashSet();
+                var extras = u.Extras?.Where(i => !ids.Contains(i.Id) || File.Exists(i.Paths[0])).ToList();
+                var present = items.Concat(extras ?? []).Select(i => i.Id).ToHashSet();
                 changed.Add(state[step] = u with
                 {
                     Items = items,
+                    Extras = extras,
                     Duplicates = u.Duplicates?.Select(d => d with { ItemIds = [.. d.ItemIds.Where(present.Contains)] }).Where(d => d.ItemIds.Count > 1).ToList(),
                 });
             }

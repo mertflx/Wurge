@@ -1,4 +1,4 @@
-import { html, render, S, update, onDraw, connect, on, call, run, applyLook, scan, clean, finish, step, active, items, sum, figures, safeItems, EVERYTHING, PAGES, Icon, Btn, Check, ItemIcon, iconUrl, useState, useEffect } from "./base.js";
+import { html, render, S, update, onDraw, connect, on, call, run, applyLook, scan, clean, finish, step, active, items, sum, figures, safeItems, allApps, allTools, allLeftovers, EVERYTHING, PAGES, Icon, Btn, Check, ItemIcon, iconUrl, useState, useEffect } from "./base.js";
 import { t, L, size, setLang, getLang } from "./i18n.js";
 import { Overview, CleanPage, LargeFiles, Uninstaller, EverythingElse, AiPage, Settings, About } from "./pages.js";
 
@@ -12,7 +12,9 @@ function open(page) {
 function Sidebar() {
   const nav = (id, name, icon, steps) => {
     const busy = steps?.some(s => step(s).phase === "scanning"), f = steps?.length ? steps.map(figures).filter(Boolean) : [];
-    return html`<button class=${S.page === id || id === "overview" && S.page === "everything" ? "on" : ""} aria-current=${S.page === id ? "page" : null} onClick=${() => open(id)}><${Icon} n=${icon} s=${15} w=${S.page === id ? 2.4 : 2} /><span>${id === "ai" && getLang() === "tr" ? "Yapay Zekâ" : t(name)}</span>${busy ? html`<i class="spin"></i>` : f.length ? html`<em class=${f.some(x => x.live) ? "" : "dim"}>${size(sum(f, x => x.bytes))}</em>` : ""}</button>`;
+    // The uninstaller counts every disk, like its own page.
+    const bytes = id === "apps" && f.some(x => x.live) ? sum(allApps()) + sum(allTools()) + sum(allLeftovers()) : sum(f, x => x.bytes);
+    return html`<button class=${S.page === id || id === "overview" && S.page === "everything" ? "on" : ""} aria-current=${S.page === id ? "page" : null} onClick=${() => open(id)}><${Icon} n=${icon} s=${15} w=${S.page === id ? 2.4 : 2} /><span>${id === "ai" && getLang() === "tr" ? "Yapay Zekâ" : t(name)}</span>${busy ? html`<i class="spin"></i>` : f.length ? html`<em class=${f.some(x => x.live) ? "" : "dim"}>${size(bytes)}</em>` : ""}</button>`;
   };
   return html`<aside class="side drag"><${Lights} /><div class="brand"><img src="icons/app.png" alt="" />Wurge</div>
     <nav class="nav nodrag">${nav("overview", "Overview", "hard-drive")}<h4>${t("Clean")}</h4>${nav("caches", "App Caches", "inbox", ["Caches"])}${nav("dev", "Dev Tools", "hammer", ["DevTools"])}
@@ -42,7 +44,7 @@ function Confirm({ sheet }) {
 function Duplicates({ sheet }) {
   const extra = sheet.groups.flatMap(g => g.list.filter(i => i.id !== sheet.keep[g.id]));
   return html`<${Sheet} title=${t("Delete extra copies")} intro=${t("Every copy is identical, so keeping any one is safe. Wurge suggests one to keep. The rest go to the Recycle Bin. Click a copy to keep it instead.")}
-    note=${sheet.sure && html`<${Forever} />`} foot=${binFoot(sheet, extra, "largeFiles")}>
+    note=${html`${sheet.sure && html`<${Forever} />`}<div class="note"><${Icon} n="info" s=${14} /><span>${t("A project or program may expect a copy to stay where it is. Check the folders before you remove them.")}</span></div>`} foot=${binFoot(sheet, extra, "largeFiles")}>
     ${sheet.groups.map(g => html`<h5>${t("{0} each", size(g.eachBytes))}</h5>${g.list.map(i => { const keep = sheet.keep[g.id] === i.id; return html`<button class="cand" role="radio" aria-checked=${keep} onClick=${() => { sheet.keep[g.id] = i.id; update(); }}><${Check} round on=${keep} /><div class="tx"><div>${L(i.title)}</div><p title=${i.paths[0]}>${i.paths[0]}</p></div><span class="badge ${keep ? "safe" : ""}">${t(keep ? "Keep" : "Bin")}</span></button>`; })}`)}</${Sheet}>`;
 }
 function Uninstall({ sheet }) {
@@ -90,6 +92,21 @@ function Sheets() {
     : s.kind === "folders" ? html`<${Folders} sheet=${s} />` : s.kind === "history" ? html`<${HistorySheet} sheet=${s} />` : html`<${Sheet} title=${t("Something went wrong")} intro=${s.text} foot=${html`<span></span><${Btn} k="primary" onClick=${close}>${t("OK")}</${Btn}>`} />`;
 }
 
+// ---- What a scan is doing ----
+const STEP_NAMES = { Caches: "App Caches", DevTools: "Dev Tools", Apps: "Installed apps", Leftovers: "Leftovers", CommandLineTools: "Command-Line Tools", LargeFiles: "Large Files", EverythingElse: "Everything else", Ai: "AI Scan" };
+const clock = s => `${s / 60 | 0}:${String(s % 60).padStart(2, "0")}`;
+function ScanBar() {
+  const s = S.scan;
+  useEffect(() => { const id = setInterval(() => update(), 1000); return () => clearInterval(id); }, []);
+  if (!s) return null;
+  const n = s.plan.indexOf(s.step), name = t(s.comparing ? "Comparing copies" : STEP_NAMES[s.step]);
+  return html`<div class="scanbar" role="status"><i class="spin"></i><div class="tx">
+      <div class="top"><b>${name}</b>${s.plan.length > 1 && html`<span>${t("step {0} of {1}", n + 1, s.plan.length)}</span>`}<span>${clock(Math.max(0, Math.round((Date.now() - s.since) / 1000)))}</span>${s.folders > 0 && html`<span>${t("{0} read", s.folders.toLocaleString(getLang()))}</span>`}</div>
+      <p title=${s.path ?? ""}><bdi>${s.path ?? "…"}</bdi></p>
+      ${s.plan.length > 1 && html`<div class="steps">${s.plan.map((p, i) => html`<i class=${i < n ? "past" : i === n ? "now" : ""} title=${t(STEP_NAMES[p])}></i>`)}</div>`}
+    </div><${Btn} z="small" icon="square" onClick=${() => run(call("stop"))}>${t("Stop")}</${Btn}></div>`;
+}
+
 // ---- After a clean ----
 const ANCHORS = [[2e6, "camera", "more screenshots"], [5e8, "messages-square", "copies of Slack"], [1.3e9, "globe", "copies of Chrome"], [5.4e9, "paintbrush", "copies of Photoshop"], [1.3e10, "monitor", "Windows updates"], [1.13e11, "gamepad-2", "copies of GTA V"]];
 const roomFor = b => b < 5e6 ? null : ANCHORS.map(([n, i, x]) => [Math.floor(b / n), i, x]).filter(a => a[0] >= 2 && a[0] <= 2e4).sort((a, b) => Math.abs(Math.log10(a[0] / 2)) - Math.abs(Math.log10(b[0] / 2)))[0];
@@ -125,7 +142,7 @@ function App() {
   if (!S.ready) return html`<div class="drag" style="height:100%"></div>`;
   const p = S.page;
   return html`<div class="app ${S.blur ? "blur" : ""}"><${Sidebar} /><main class="page">${p === "overview" ? html`<${Overview} />` : p === "large" ? html`<${LargeFiles} />` : p === "apps" ? html`<${Uninstaller} />` : p === "everything" ? html`<${EverythingElse} />` : p === "ai" ? html`<${AiPage} />` : p === "settings" ? html`<${Settings} />` : p === "about" ? html`<${About} />` : html`<${CleanPage} key=${p} page=${p} />`}
-    ${S.sheet && html`<${Sheets} key=${S.sheet.kind} />`}</main><${Menu} /><${Done} /><${Onboarding} />${(S.busy || S.done || S.onboarding) && html`<${Lights} />`}${["top", "bottom"].map(e => html`<div class="edge nodrag ${e}" onMouseDown=${() => call("window", { action: e })}></div>`)}</div>`;
+    ${S.scan && html`<${ScanBar} />`}${S.sheet && html`<${Sheets} key=${S.sheet.kind} />`}</main><${Menu} /><${Done} /><${Onboarding} />${(S.busy || S.done || S.onboarding) && html`<${Lights} />`}${["top", "bottom"].map(e => html`<div class="edge nodrag ${e}" onMouseDown=${() => call("window", { action: e })}></div>`)}</div>`;
 }
 
 onDraw(() => render(html`<${App} />`, document.getElementById("root")));
@@ -136,6 +153,7 @@ on("step", u => {
   if (u.phase === "ready" && old.items && u.items) { const ids = new Set(u.items.map(i => i.id)); for (const v of Object.values(S.view)) for (const i of old.items) if (!ids.has(i.id)) v.sel.delete(i.id); }
   update();
 });
+on("scanStatus", d => update({ scan: d.running ? { ...d, path: d.path ?? (S.scan?.step === d.step ? S.scan.path : null), since: Date.now() - d.seconds * 1000 } : null }));
 on("cleanProgress", progress => update({ progress: { ...S.progress, ...progress } }));
 on("aiLog", line => { S.aiLog = [...S.aiLog.slice(-400), line]; update(); });
 on("status", status => update(status));

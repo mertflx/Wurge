@@ -29,10 +29,10 @@ public sealed class DiskMapBuilder
     public static long UnaccountedBytes(long used, IEnumerable<MapTile> tiles) => Math.Max(0, used - tiles.Sum(t => t.Bytes));
 
     public Task<IReadOnlyList<MapTile>> BuildAsync(
-        string driveRoot, KnownPaths paths, IReadOnlyCollection<string> alreadyCounted, CancellationToken ct) =>
-        Task.Run(() => Build(driveRoot, paths, alreadyCounted, ct), ct);
+        string driveRoot, KnownPaths paths, IReadOnlyCollection<string> alreadyCounted, CancellationToken ct, Action<string>? visiting = null) =>
+        Task.Run(() => Build(driveRoot, paths, alreadyCounted, visiting, ct), ct);
 
-    static IReadOnlyList<MapTile> Build(string driveRoot, KnownPaths paths, IReadOnlyCollection<string> alreadyCounted, CancellationToken ct)
+    static IReadOnlyList<MapTile> Build(string driveRoot, KnownPaths paths, IReadOnlyCollection<string> alreadyCounted, Action<string>? visiting, CancellationToken ct)
     {
         var root = Path.GetFullPath(driveRoot).TrimEnd('\\');
         var counted = new HashSet<string>(alreadyCounted.Select(PathRules.Normalize).OfType<string>(), StringComparer.OrdinalIgnoreCase);
@@ -46,6 +46,7 @@ public sealed class DiskMapBuilder
         ParallelWalk.Run([new Work(root, top)], (work, push) =>
         {
             ct.ThrowIfCancellationRequested();
+            visiting?.Invoke(work.Folder);
             var entries = ParallelWalk.List(work.Folder);
             if (entries is null) return;
             var games = IsGameContainer(work.Folder);

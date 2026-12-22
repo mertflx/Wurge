@@ -156,6 +156,7 @@ internal static class CacheEngine
         Parallel.ForEach(work, new ParallelOptions { MaxDegreeOfParallelism = 6, CancellationToken = ct }, w =>
         {
             var row = rows[w.Row];
+            context.Visiting?.Invoke(w.Path);
             var size = FolderSizer.Measure(w.Path, ct);
             if (row.MinAge is not { } age || OldEnough(w.Path, age, size)) sizes[w.Row][w.Index] = size;
             if (Interlocked.Decrement(ref pending[w.Row]) != 0) return;

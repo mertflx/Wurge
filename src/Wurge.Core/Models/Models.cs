@@ -64,6 +64,12 @@ public sealed record InstalledApp
     public long SizeBytes { get; init; }
     public DateTime? InstalledOn { get; init; }
     public DateTime? LastUsed { get; init; }
+    /// <summary>The release year the app goes by, when it has one.</summary>
+    public int? Year { get; init; }
+    /// <summary>Why the app is put forward for removal, or null.</summary>
+    public LText? Suggestion { get; init; }
+    /// <summary>"old" or "unused".</summary>
+    public string? SuggestionKind { get; init; }
     /// <summary>"win32", "msi" or "store".</summary>
     public required string Source { get; init; }
     public string? UninstallCommand { get; init; }

@@ -33,7 +33,11 @@ public sealed partial class InstalledAppScanner(IRegistrySource? registry = null
         var apps = List(ct);
         var usage = ReadUserAssist();
         var locations = apps.Select(a => PathRules.Normalize(a.InstallLocation)).ToList();
-        var result = apps.Select((a, i) => a with { LastUsed = LastUsed(a, locations[i], usage) }).ToArray();
+        // A folder several apps share (D:\Adobe) says nothing about which of them was opened.
+        var result = apps.Select((a, i) => a with
+        {
+            LastUsed = LastUsed(a, locations[i] is { } l && IsOwnFolder(l, i, locations) ? l : null, usage),
+        }).ToArray();
 
         // Huge trees (Visual Studio, games) can take minutes: past the budget the registry's estimate stands.
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -52,7 +56,7 @@ public sealed partial class InstalledAppScanner(IRegistrySource? registry = null
             catch (Exception) when (!ct.IsCancellationRequested && budget.IsCancellationRequested) { }
         });
         ct.ThrowIfCancellationRequested();
-        return result.OrderBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+        return AppSuggestions.Apply([.. result.OrderBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase)], DateTime.Now);
     }, ct);
 
     /// <summary>The list without measuring anything: SizeBytes is the registry's estimate.</summary>

@@ -1,5 +1,10 @@
 // English is the key; Turkish follows Purge's own translation, adapted to Windows.
 const TR = {
+  "Comparing copies": "Kopyalar karşılaştırılıyor", "Comparing copies…": "Kopyalar karşılaştırılıyor…", "step {0} of {1}": "adım {0}/{1}", "{0} read": "{0} konum okundu",
+  "can be cleaned safely": "güvenle temizlenebilir", "Still looking…": "Aramaya devam ediliyor…", "{0} items: caches and developer leftovers that rebuild themselves": "{0} öğe: kendiliğinden yeniden oluşan önbellek ve geliştirici artıkları", "Clean {0}": "{0} temizle",
+  "Suggested for you": "Sizin için öneriler", "Identical files": "Birebir aynı dosyalar", "{0} files have exact copies. Keep one of each.": "{0} dosyanın birebir kopyası var. Her birinden bir tane tutun.",
+  "Older versions": "Eski sürümler", "Apps you don't open": "Açmadığınız uygulamalar", "Suggested to remove": "Kaldırmanız önerilenler", "Older version": "Eski sürüm", "Not used": "Kullanılmıyor", "All apps": "Tüm uygulamalar",
+  "A project or program may expect a copy to stay where it is. Check the folders before you remove them.": "Bir proje veya program kopyayı bulunduğu yerde arıyor olabilir. Kaldırmadan önce klasörlerine bakın.",
   "Disk": "Disk", "Everything on this disk Wurge doesn't sort": "Bu diskte Wurge'ün sınıflandırmadığı her şey", "App caches live on {0}. On this disk Wurge looks for large files, old project folders and the apps installed here.": "Uygulama önbellekleri {0} diskinde tutulur. Bu diskte Wurge büyük dosyaları, eski proje klasörlerini ve buraya kurulu uygulamaları arar.",
   "Delete permanently": "Kalıcı Olarak Sil", "Permanently delete selected items?": "Seçilen öğeler kalıcı olarak silinsin mi?", "Permanently delete {0}": "{0} öğeyi kalıcı sil", "Deleting {0} for good": "Kalıcı olarak silinecek: {0}",
   "This can't be undone. The items are deleted for good and don't go to the Recycle Bin.": "Bu işlem geri alınamaz. Öğeler Geri Dönüşüm Kutusu'na gitmeden tamamen silinir.", "{0} items permanently deleted": "{0} öğe kalıcı olarak silindi", "Permanently deleted": "Kalıcı olarak silindi",

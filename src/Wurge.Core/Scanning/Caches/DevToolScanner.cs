@@ -23,7 +23,7 @@ public sealed class DevToolScanner(Func<string, string?>? environment = null) : 
             if (row.Paths.Count > 0) rows.Add(row);
         }
         var items = CacheEngine.Measure(rows, context, ct).ToList();
-        items.AddRange(CacheEngine.Measure(new ProjectArtifacts(context).Find(ct), context, ct));
+        new ProjectArtifacts(context).Find(found => items.AddRange(CacheEngine.Measure(found.ToList(), context, ct)), ct);
         return (IReadOnlyList<ScanItem>)items.OrderByDescending(i => i.SizeBytes).ToList();
     }, ct);
 

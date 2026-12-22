@@ -84,14 +84,25 @@ internal sealed class ProjectArtifacts(ScanContext context)
 
     IEnumerable<(string Root, int Depth, bool Extra)> Roots()
     {
-        foreach (var extra in context.ExtraFolders)
-            if (PathRules.Normalize(extra) is { Length: > 0 } e && Directory.Exists(e)) yield return (e, Path.GetPathRoot(e) == e ? DriveDepth : ExtraDepth, true);
         var p = context.Paths;
         foreach (var dir in Children(p.Home))
             if (CanEnter(dir)) yield return (dir, HomeDepth, false);
         foreach (var dir in new[] { p.Desktop, p.Documents, Path.Combine(p.Home, "source", "repos") })
             if (dir.Length > 0 && Directory.Exists(dir)) yield return (dir, HomeDepth, false);
+        foreach (var extra in context.ExtraFolders)
+            if (PathRules.Normalize(extra) is { Length: > 0 } e && Directory.Exists(e)) yield return (e, Path.GetPathRoot(e) == e ? DriveDepth : ExtraDepth, true);
     }
+
+    /// <summary>Where projects tend to live is read first, game libraries and media last, so finds show up early.</summary>
+    static int Likelihood(string dir)
+    {
+        var name = Path.GetFileName(dir);
+        if (Likely.Any(n => name.Contains(n, StringComparison.OrdinalIgnoreCase))) return 0;
+        return Unlikely.Any(n => name.Contains(n, StringComparison.OrdinalIgnoreCase)) ? 2 : 1;
+    }
+
+    static readonly string[] Likely = ["proje", "project", "code", "kod", "dev", "repo", "source", "src", "git", "work", "web", "app", "desktop", "masaüstü", "documents", "belgeler", "site"];
+    static readonly string[] Unlikely = ["steam", "games", "oyun", "xbox", "epic", "movie", "film", "music", "müzik", "photo", "foto", "video", "backup", "yedek"];
 
     bool CanEnter(string dir)
     {
@@ -112,7 +123,8 @@ internal sealed class ProjectArtifacts(ScanContext context)
 
     // ── Scan ──
 
-    public IReadOnlyList<Row> Find(CancellationToken ct)
+    /// <param name="batch">Gets the rows of each part of the disk as soon as that part is read.</param>
+    public void Find(Action<IReadOnlyList<Row>> batch, CancellationToken ct)
     {
         Dictionary<string, Found> found = new(StringComparer.OrdinalIgnoreCase);
         Dictionary<string, int> visited = new(StringComparer.OrdinalIgnoreCase);
@@ -122,6 +134,7 @@ internal sealed class ProjectArtifacts(ScanContext context)
             ct.ThrowIfCancellationRequested();
             if (visited.TryGetValue(dir, out var before) && before >= left) return;
             visited[dir] = left;
+            context.Visiting?.Invoke(dir);
 
             var children = Children(dir);
             HashSet<string> artifacts = new(StringComparer.OrdinalIgnoreCase);
@@ -139,18 +152,37 @@ internal sealed class ProjectArtifacts(ScanContext context)
                 if (!artifacts.Contains(child) && CanEnter(child)) Walk(child, left - 1, extra);
         }
 
-        foreach (var (root, depth, extra) in Roots())
-            if (!context.IsExcluded(root) && !PathRules.HasLinkOnTheWay(root)) Walk(root, depth, extra);
-
         Dictionary<string, (bool InUse, DateTime? Used)> activity = new(StringComparer.OrdinalIgnoreCase);
-        List<Row> rows = [];
-        foreach (var f in found.Values)
+        HashSet<string> handed = new(StringComparer.OrdinalIgnoreCase);
+        void Flush()
         {
-            ct.ThrowIfCancellationRequested();
-            if (!activity.TryGetValue(f.Project, out var a)) activity[f.Project] = a = Activity(f.Project, ct);
-            if (!a.InUse) rows.Add(RowFor(f, a.Used));
+            List<Row> rows = [];
+            foreach (var f in found.Values)
+            {
+                if (!handed.Add(f.Path)) continue;
+                ct.ThrowIfCancellationRequested();
+                if (!activity.TryGetValue(f.Project, out var a)) activity[f.Project] = a = Activity(f.Project, ct);
+                if (!a.InUse) rows.Add(RowFor(f, a.Used));
+            }
+            if (rows.Count > 0) batch(rows);
         }
-        return rows;
+
+        foreach (var (root, depth, extra) in Roots())
+        {
+            if (context.IsExcluded(root) || PathRules.HasLinkOnTheWay(root)) continue;
+            // A whole drive is read one top folder at a time, the likeliest first.
+            if (Path.GetPathRoot(root) != root) Walk(root, depth, extra);
+            else
+            {
+                Walk(root, 0, extra);
+                foreach (var child in Children(root).OrderBy(Likelihood))
+                {
+                    if (CanEnter(child)) Walk(child, depth - 1, extra);
+                    Flush();
+                }
+            }
+            Flush();
+        }
     }
 
     Row RowFor(Found f, DateTime? used)
@@ -266,6 +298,7 @@ internal sealed class ProjectArtifacts(ScanContext context)
         {
             ct.ThrowIfCancellationRequested();
             var dir = stack.Pop();
+            context.Visiting?.Invoke(dir);
             try
             {
                 foreach (var entry in new DirectoryInfo(dir).EnumerateFileSystemInfos())

@@ -29,6 +29,7 @@ public sealed class LargeFileScanner(Func<string, string?>? environment = null) 
         var roots = Roots(context);
         ParallelWalk.Run(roots.Select(r => (Folder: r, IsRoot: true)), (work, push) =>
         {
+            context.Visiting?.Invoke(work.Folder);
             var entries = ParallelWalk.List(work.Folder);
             if (entries is null || (!work.IsRoot && SkipRules.SkipByContents(entries))) return;
             foreach (var e in entries)
@@ -46,11 +47,19 @@ public sealed class LargeFileScanner(Func<string, string?>? environment = null) 
                 {
                     Add(Item(e, context.Paths));
                 }
+                else if (context.SmallFile is not null && e.Length >= ScanContext.DuplicateMinBytes && ComparedWhenSmall(e.Path)
+                         && !SkipRules.SkipFile(e.Name, e.Attributes) && !e.IsLink && !models.Owns(e.Path))
+                {
+                    lock (report) context.SmallFile(Item(e, context.Paths));
+                }
             }
         }, 6, ct);
 
         return found.Values.OrderByDescending(i => i.SizeBytes).ThenBy(i => i.Id, StringComparer.Ordinal).ToList();
     }
+
+    /// <summary>Below the large-file size only a person's own kinds of file are compared, never program files.</summary>
+    static bool ComparedWhenSmall(string path) => FileKinds.Of(path) is "video" or "image" or "audio" or "pdf" or "archive" or "installer" or "document";
 
     /// <summary>The folders walked, none inside another.</summary>
     internal static List<string> Roots(ScanContext context)
@@ -144,7 +153,8 @@ public sealed class LargeFileScanner(Func<string, string?>? environment = null) 
             if (models.Owns(target)) return models.StillOffers(target, context);
 
             if (SkipRules.SkipFile(Path.GetFileName(target), attributes)) return false;
-            if (new FileInfo(target).Length < context.LargeFileMinBytes) return false;
+            var length = new FileInfo(target).Length;
+            if (length < context.LargeFileMinBytes && (length < ScanContext.DuplicateMinBytes || !ComparedWhenSmall(target))) return false;
             var folder = Path.GetDirectoryName(target);
             if (folder is null) return false;
             return Roots(context).Any(root => PathRules.IsSameOrInside(folder, root) && Reaches(root, folder, context.Paths))

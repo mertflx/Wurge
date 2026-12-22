@@ -17,9 +17,11 @@ public sealed class DuplicateFinder
 
     sealed record Candidate(string Id, string Path, long Length, DateTime Written);
 
-    public async Task<IReadOnlyList<DuplicateGroup>> FindAsync(IReadOnlyList<ScanItem> files, CancellationToken ct)
+    public async Task<IReadOnlyList<DuplicateGroup>> FindAsync(IReadOnlyList<ScanItem> files, CancellationToken ct, Action<string>? reading = null)
     {
         await Task.Yield();
+        Func<Candidate, CancellationToken, Task<string?>> Told(Func<Candidate, CancellationToken, Task<string?>> hash) =>
+            (c, token) => { reading?.Invoke(c.Path); return hash(c, token); };
         var sameSize = files
             .Where(f => f.Gate == DeletionGate.UserFile && f.Paths.Count == 1)
             .Select(Look).OfType<Candidate>()
@@ -29,8 +31,8 @@ public sealed class DuplicateFinder
             .SelectMany(OnePerFile)
             .ToList();
 
-        var sameEnds = await Narrow(sameSize, c => c.Length.ToString(), EndsHash, ct);
-        var identical = await Narrow(sameEnds.SelectMany(g => g).ToList(), c => c.Length.ToString(), FullHash, ct);
+        var sameEnds = await Narrow(sameSize, c => c.Length.ToString(), Told(EndsHash), ct);
+        var identical = await Narrow(sameEnds.SelectMany(g => g).ToList(), c => c.Length.ToString(), Told(FullHash), ct);
 
         return identical.Select(g =>
             {

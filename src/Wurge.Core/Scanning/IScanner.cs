@@ -16,6 +16,13 @@ public sealed record ScanContext
     /// <summary>Optional: called with items as they are found so the list can fill in.</summary>
     public Action<ScanItem>? OnFound { get; init; }
 
+    /// <summary>Optional: the folder or file being read right now, so a long scan can show where it is.</summary>
+    public Action<string>? Visiting { get; init; }
+
+    /// <summary>Optional: the large-file walk also hands over smaller photos, videos and the like, to compare for copies.</summary>
+    public Action<ScanItem>? SmallFile { get; init; }
+    public const long DuplicateMinBytes = 5_000_000;
+
     public bool IsExcluded(string path) => Excluded.Any(e => PathRules.IsSameOrInside(path, e) );
 }
 

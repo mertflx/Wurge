@@ -7,7 +7,7 @@ export { h, html, render, useState, useEffect, useRef, useMemo };
 export const S = {
   ready: false, page: "overview", settings: {}, disk: { total: 0, free: 0 }, drives: [], systemRoot: "C:\\", binBytes: 0, history: [], lifetimeBytes: 0,
   steps: {}, aiLog: [], sheet: null, menu: null, done: null, progress: null, busy: false, blur: false, now: Date.now(),
-  view: {}, onboarding: null, models: null,
+  view: {}, onboarding: null, models: null, scan: null,
 };
 let draw = () => { };
 let queued = false;
@@ -54,7 +54,8 @@ export function applyLook() {
 }
 
 // ---- Steps ----
-export const EVERYTHING = ["Caches", "DevTools", "LargeFiles", "Apps", "Leftovers", "CommandLineTools", "EverythingElse"];
+// What can be cleaned safely is looked for first; big files and the disk map, the slow reads, come last.
+export const EVERYTHING = ["Caches", "DevTools", "Apps", "Leftovers", "CommandLineTools", "LargeFiles", "EverythingElse"];
 export const PAGES = {
   caches: { title: "App Caches", icon: "inbox", steps: ["Caches"], color: "appCaches" },
   dev: { title: "Dev Tools", icon: "hammer", steps: ["DevTools"], color: "devTools" },
@@ -77,10 +78,21 @@ export async function pickDrive(drive) {
   for (const v of Object.values(S.view)) v.sel.clear();
   await run(save({ drive }).then(() => scan(EVERYTHING)));
 }
-export const items = s => {
-  const all = (step(s).items ?? []).filter(onDrive), skip = S.settings.excluded ?? [];
-  return skip.length ? all.filter(i => !i.paths.every(p => skip.some(f => inside(p, f)))) : all;
-};
+const allowed = list => { const skip = S.settings.excluded ?? []; return skip.length ? list.filter(i => !i.paths.every(p => skip.some(f => inside(p, f)))) : list; };
+export const items = s => allowed((step(s).items ?? []).filter(onDrive));
+// The uninstaller shows every disk together.
+export const allApps = () => step("Apps").apps ?? [];
+export const allTools = () => step("CommandLineTools").tools ?? [];
+export const allLeftovers = () => allowed(step("Leftovers").items ?? []);
+export const driveOf = a => (a.installLocation ?? a.path ?? a.paths?.[0] ?? "").slice(0, 2).toUpperCase();
+
+/** Groups of identical files, each with its rows. */
+export function duplicates() {
+  const st = step("LargeFiles"), byId = new Map([...items("LargeFiles"), ...allowed((st.extras ?? []).filter(onDrive))].map(i => [i.id, i]));
+  return (st.duplicates ?? []).map(d => ({ ...d, list: d.itemIds.map(i => byId.get(i)).filter(Boolean) })).filter(d => d.list.length > 1);
+}
+export const spare = groups => groups.reduce((a, g) => a + g.eachBytes * (g.list.length - 1), 0);
+export const reviewCopies = groups => update({ sheet: { kind: "duplicates", groups, keep: Object.fromEntries(groups.map(g => [g.id, g.list.some(i => i.id === g.keeperId) ? g.keeperId : g.list[0].id])) } });
 export const sum = (list, f = i => i.sizeBytes) => list.reduce((a, i) => a + f(i), 0);
 /** What a step holds now, or what it held last time (dim) after a restart. */
 export function figures(s) {

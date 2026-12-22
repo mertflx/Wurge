@@ -172,7 +172,7 @@ button { border: 0; background: none; padding: 0; cursor: default; }
 .grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
 .appt { position: relative; border-radius: 14px; background: var(--fill); box-shadow: inset 0 0 0 .5px var(--line); padding: 18px 10px 14px; display: flex; flex-direction: column; align-items: center; gap: 3px; min-height: 130px; content-visibility: auto; contain-intrinsic-size: auto 130px; }
 .appt:hover { background: var(--card-hover); } .appt.on { box-shadow: inset 0 0 0 1.5px var(--action); } .appt .cb { position: absolute; top: 13px; left: 13px; }
-.appt img, .appt .ni { width: 52px; height: 52px; object-fit: contain; margin-bottom: 7px; display: grid; place-items: center; color: var(--text3); } .appt h3 { font: 600 12px/16px Onest, Nunito; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .appt small { font: 500 11px Nunito; color: var(--text2); }
+.appt img, .appt .ni { width: 52px; height: 52px; object-fit: contain; margin-bottom: 7px; display: grid; place-items: center; color: var(--text3); } .appt h3 { font: 600 12px/16px Onest, Nunito; max-width: 100%; text-align: center; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow-wrap: anywhere; } .appt small { font: 500 11px Nunito; color: var(--text2); }
 
 /* Settings */
 .set h4 { font: 500 11px Onest, Nunito; letter-spacing: .3px; color: var(--text2); padding: 16px 4px 6px; } .set h4:first-child { padding-top: 0; }
@@ -228,3 +228,16 @@ button { border: 0; background: none; padding: 0; cursor: default; }
 .bucket, .empty { letter-spacing: .25px; }
 .consent h3, .done .s1 { letter-spacing: .1px; }
 .edge { position: fixed; left: 0; right: 0; height: 4px; z-index: 300; cursor: ns-resize; } .edge.top { top: 0; } .edge.bottom { bottom: 0; }
+
+.year { font: 700 11px/15px Nunito, Onest; padding: 0 7px; border-radius: 6px; background: var(--fill-hover); color: var(--text); font-variant-numeric: tabular-nums; }
+.hero { display: flex; align-items: center; gap: 16px; padding: 18px 20px; margin-bottom: 20px; border-radius: 14px; background: var(--safe-fill); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--safe) 30%, transparent); }
+.hero .tx { flex: 1; min-width: 0; } .hero b { font: 700 34px/40px Nunito, Onest; color: var(--safe); font-variant-numeric: tabular-nums; } .hero h3 { font: 600 13px/18px Onest, Nunito; } .hero p { font: 400 12px/16px Onest, Nunito; color: var(--text2); margin-top: 2px; }
+.hero .btn { flex: none; }
+.row.sugg .tx h3 { display: flex; gap: 8px; align-items: center; white-space: normal; } .row.sugg .tx p { white-space: normal; } .row.sugg .end small { font: 500 11px Nunito; color: var(--text2); }
+.row.slim .tx h3 { white-space: normal; }
+.scanbar { display: flex; align-items: center; gap: 12px; flex: none; margin: 0 16px 12px; padding: 10px 14px; border-radius: 14px; background: var(--raised); box-shadow: inset 0 0 0 1px var(--line); }
+.scanbar .spin { flex: none; } .scanbar .tx { flex: 1; min-width: 0; }
+.scanbar .top { display: flex; gap: 10px; align-items: baseline; font: 500 11px/15px Onest, Nunito; color: var(--text2); white-space: nowrap; font-variant-numeric: tabular-nums; } .scanbar .top b { font-weight: 600; font-size: 12px; color: var(--text); }
+/* The end of a long path says the most, so it is the part that stays. */
+.scanbar p { font: 400 11px/15px Onest, Nunito; color: var(--text3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; direction: rtl; text-align: left; margin-top: 1px; }
+.scanbar .steps { display: flex; gap: 3px; margin-top: 6px; } .scanbar .steps i { flex: 1; height: 3px; border-radius: 2px; background: var(--fill-hover); } .scanbar .steps i.past { background: var(--safe); } .scanbar .steps i.now { background: var(--action); }
