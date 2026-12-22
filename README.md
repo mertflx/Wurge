@@ -1,73 +1,75 @@
-<p align="center"><img src="src/Wurge.App/Assets/icon-source.png" width="112" alt="Wurge logosu"></p>
+<p align="right"><b>English</b> · <a href="README.tr.md">Türkçe</a></p>
+
+<p align="center"><img src="src/Wurge.App/Assets/icon-source.png" width="112" alt="Wurge logo"></p>
 <h1 align="center">Wurge</h1>
-<p align="center">Windows'ta biriken önbellek ve gereksiz dosyaları bulur, Geri Dönüşüm Kutusu'na taşır.<br>
-<a href="https://github.com/jithin-sabu/purge-app">Purge</a>'ün Windows sürümü: aynı arayüz, Windows için sıfırdan yazılmış motor ve anahtar istemeyen yapay zekâ taraması.</p>
+<p align="center">Finds the caches and junk files that pile up on Windows and moves them to the Recycle Bin.<br>
+The Windows version of <a href="https://github.com/jithin-sabu/purge-app">Purge</a>: the same interface, an engine written from scratch for Windows and an AI scan that needs no key.</p>
 
-<p align="center"><img src="docs/genel-bakis.png" width="820" alt="Genel Bakış: diskin neyle dolu olduğu ve temizlenebilecekler"></p>
+<p align="center"><img src="docs/en/overview.png" width="820" alt="Overview: what is filling the disk and what can be cleaned"></p>
 
-*Wurge is the Windows version of Purge: the same interface, a cleaning engine written for Windows, and an AI scan that needs no key. The app speaks Turkish and English.*
+*The app speaks Turkish and English.*
 
-## Ne yapar
+## What it does
 
-| Bölüm | İçerik |
+| Section | Content |
 |---|---|
-| Genel Bakış | Diskin neyle dolu olduğu, tek tıkla güvenli temizlik, salt okunur disk haritası |
-| Önbellekler | Tarayıcı, uygulama ve ekran kartı önbellekleri, günlükler, çökme dökümleri, bir haftadan eski geçici dosyalar |
-| Geliştirici | npm, pip, Gradle, NuGet, Cargo… önbellekleri ve uzun süredir dokunulmamış projelerdeki `node_modules` benzeri klasörler |
-| Büyük Dosyalar | Büyük dosyalar, birebir kopyalar, indirilmiş yapay zekâ modelleri |
-| Kaldırıcı | Uygulamalar (kendi kaldırma programlarıyla), silinen uygulamaların artıkları, komut satırı araçları |
-| Yapay Zekâ | Kuralların tanımadığı klasörleri bilgisayardaki [opencode](https://opencode.ai) ile yorumlar |
+| Overview | What is filling the disk, one-click safe cleaning, a read-only disk map |
+| App Caches | Browser, app and graphics card caches, logs, crash dumps, temporary files older than a week |
+| Dev Tools | npm, pip, Gradle, NuGet, Cargo… caches, and folders like `node_modules` in projects untouched for a long time |
+| Large Files | Large files, identical copies, downloaded AI models |
+| App Uninstaller | Apps (with their own uninstallers), leftovers from deleted apps, command-line tools |
+| AI Scan | Interprets folders the rules don't recognize, using [opencode](https://opencode.ai) on your computer |
 
 | | |
 |---|---|
-| ![Önbellekler listesi](docs/onbellekler.png) | ![Disk haritası](docs/disk-haritasi.png) |
-| **Önbellekler.** Her satır ne olduğunu ve silinince ne olacağını yazar. | **Disk haritası.** Geri kalan alanı ne kaplıyor, tek bakışta. |
-| ![Temizlik onayı](docs/onay.png) | ![Temizlik bitti](docs/bitti.png) |
-| **Onay.** Neyin taşınacağı ve hangi uygulamanın açık olduğu önceden görünür. | **Sonuç.** Taşınan alan ve kalan öğeler. |
+| ![List of app caches](docs/en/app-caches.png) | ![Disk map](docs/en/disk-map.png) |
+| **App Caches.** Every row says what it is and what happens when it is removed. | **Disk map.** See at a glance what takes up the rest of the space. |
+| ![Cleaning confirmation](docs/en/confirm.png) | ![Cleaning finished](docs/en/done.png) |
+| **Confirmation.** You see how much will be moved before anything happens. | **Result.** The space that was moved. |
 
-<details><summary>Açık tema</summary>
+<details><summary>Light theme</summary>
 
-![Genel Bakış, açık tema](docs/genel-bakis-acik.png)
+![Overview, light theme](docs/en/overview-light.png)
 
 </details>
 
-Görüntüler örnek veriyle alınmıştır.
+Screenshots use sample data.
 
-## Güvenlik
+## Safety
 
-- Temizlik varsayılan olarak Geri Dönüşüm Kutusu'na gider. Kutuya sığmayan öğe silinmez, yerinde kalır. Wurge kutuyu boşaltmaz.
-- **Kalıcı olarak sil** yalnızca siz seçip ikinci kez onaylarsanız çalışır; aynı güvenlik denetimlerinden geçer, geri alınamaz. Zamanlanmış temizlik hiçbir zaman kalıcı silmez.
-- Tarama önce güvenle temizlenebilecek yerlere bakar, büyük dosyalar ve disk haritası en sona kalır. Altta hangi adımda ve hangi klasörde olduğu görünür.
-- Kaldırıcı tüm diskleri birlikte listeler; daha yeni yılı da kurulu olan eski sürümleri ve Windows kayıtlarına göre altı aydır açılmayan uygulamaları üstte önerir.
-- 5 MB üzerindeki fotoğraf, video, belge ve arşivlerin birebir kopyaları da bulunur; hiçbiri kendiliğinden silinmez.
-- Birden fazla disk varsa Genel Bakış'tan disk seçilebilir. Uygulama önbellekleri Windows diskindedir; diğer disklerde büyük dosyalar, eski proje klasörleri ve kurulu uygulamalar aranır.
-- Her yol, taşınmadan hemen önce yeniden denetlenir. Windows, Program Files, bağlantılı klasörler ve parola/geçmiş/ayar klasörleri reddedilir.
-- Tek tıkla ve zamanlanmış temizlik yalnızca **Güvenle Temizlenebilir** öğeleri alır.
-- İstisna: komut satırı araçlarını kendi paket yöneticisi kaldırır, uygulamaları kendi kaldırma programı. Bunlar kutuya gitmez.
+- By default, cleaning goes to the Recycle Bin. An item that doesn't fit is not deleted; it stays where it is. Wurge never empties the bin.
+- **Delete permanently** runs only if you choose it and confirm a second time. It passes the same safety checks and can't be undone. Scheduled cleaning never deletes permanently.
+- A scan looks at the places that can be cleaned safely first; large files and the disk map come last. The current step and folder are shown at the bottom.
+- The uninstaller lists all disks together. At the top it suggests older versions when a newer year is also installed, and apps that Windows records say haven't been opened for six months.
+- Identical copies of photos, videos, documents and archives over 5 MB are found too; none of them is deleted on its own.
+- If you have more than one disk, you can pick one in Overview. App caches live on the Windows disk; on other disks Wurge looks for large files, old project folders and installed apps.
+- Every path is checked again right before it is moved. Windows, Program Files, linked folders and password, history and settings folders are refused.
+- One-click and scheduled cleaning take only items marked **Safe to Clean**.
+- Exception: command-line tools are removed by their own package manager, and apps by their own uninstaller. These don't go to the bin.
 
-## Yapay zekâ taraması
+## AI scan
 
-![Yapay Zekâ Taraması: opencode çıktısı ve öneriler](docs/yapay-zeka.png)
+![AI Scan: opencode output and suggestions](docs/en/ai-scan.png)
 
-Bilgisayarda opencode varsa menüde kendiliğinden görünür. Wurge arka planda `opencode run` komutunu, opencode'un ücretsiz modellerinden biriyle çalıştırır; anahtar istemez ve saklamaz. İsterseniz opencode'da tanımlı kendi modelinizi seçebilirsiniz.
+It appears in the menu by itself when opencode is on the computer. Wurge runs `opencode run` in the background with one of opencode's free models; it doesn't ask for or store a key. You can also choose your own model defined in opencode.
 
-- **Gönderilen:** en fazla 60 uygulama klasörünün yolu, boyutu ve yaşı. Wurge kullanıcı adınızı bu yollardan çıkarır; dosya adları ve içerikleri gönderilmez. opencode ise her isteğe kendi sistem notunu ekler ve orada kendi klasör yolları, yani Windows kullanıcı adınız geçer. İlk kullanımda izin istenir.
-- **Yetkisi:** ajanın bütün araçları kapalıdır. Yalnızca Wurge'ün seçtiği klasörleri etiketler, sonuçlar her zaman **Önce Kontrol Et** olur.
-- Ücretsiz modellerin kullanım sınırı vardır. Sınır dolarsa Wurge ne zaman yeniden deneneceğini yazar.
+- **What is sent:** the path, size and age of up to 60 app folders. Wurge removes your user name from these paths; file names and contents are not sent. opencode adds its own system note to every request, which includes its own folder paths and therefore your Windows user name. Wurge asks for permission on first use.
+- **What it can do:** all of the agent's tools are turned off. It only labels the folders Wurge picked, and the results are always **Check First**.
+- The free models have usage limits. When the limit is reached, Wurge tells you when it can be tried again.
 
-## Komut satırı
+## Command line
 
 ```powershell
-wurge-cli scan            # önbellek, geliştirici, büyük dosya ve artık taraması
-wurge-cli scan --ai       # yapay zekâ taramasıyla birlikte
-wurge-cli ai              # yalnızca yapay zekâ taraması
-wurge-cli clean --safe    # güvenli öğeleri listeler, onayınızla kutuya taşır
-wurge-cli models          # opencode'daki modeller
+wurge-cli scan            # caches, developer files, large files and leftovers
+wurge-cli scan --ai       # the same, with the AI scan
+wurge-cli ai              # AI scan only
+wurge-cli clean --safe    # lists safe items and moves them to the bin once you confirm
+wurge-cli models          # models in opencode
 ```
 
-## Derleme
+## Build
 
-.NET 10 SDK gerekir.
+You need the .NET 10 SDK.
 
 ```powershell
 dotnet test tests/Wurge.Tests
@@ -77,11 +79,11 @@ dotnet test tests/Wurge.Tests
 ./publish.ps1
 ```
 
-Çıktı `dist` klasörüne yazılır. Çalışması için Windows 10 2004 veya üstü ve WebView2 Runtime (Windows 11'de hazır gelir) gerekir.
+Output goes to the `dist` folder. Running it needs Windows 10 2004 or later and the WebView2 Runtime (included in Windows 11).
 
-Arayüz `src/Wurge.App/ui` içinde, derleme adımı olmayan düz HTML/CSS/JS'dir. Klasörü yerel bir web sunucusuyla açarsanız örnek veriyle çalışır.
+The interface is plain HTML/CSS/JS in `src/Wurge.App/ui`, with no build step. Open the folder with a local web server and it works with sample data.
 
-## Lisans ve kaynaklar
+## License and credits
 
-MIT. Tasarım, metinlerin çoğu ve marka simgeleri [Jithin Sabu'nun Purge](https://github.com/jithin-sabu/purge-app) projesinden gelir (MIT, bkz. [LICENSE](LICENSE)); logo onun logosundan uyarlanmıştır. Purge ile resmî bir bağı yoktur.
-Yazı tipleri: Onest ve Nunito (SIL OFL). Simgeler: Lucide (ISC). Arayüz: Preact ve htm. Ürün logoları sahiplerinin markalarıdır.
+MIT. The design, most of the text and the brand icons come from [Jithin Sabu's Purge](https://github.com/jithin-sabu/purge-app) (MIT, see [LICENSE](LICENSE)); the logo is adapted from its logo. Wurge has no official connection to Purge.
+Fonts: Onest and Nunito (SIL OFL). Icons: Lucide (ISC). Interface: Preact and htm. Product logos are trademarks of their owners.
