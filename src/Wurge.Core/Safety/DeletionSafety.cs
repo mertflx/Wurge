@@ -63,6 +63,10 @@ public sealed class DeletionSafety(KnownPaths paths)
         yield return Path.Combine(paths.ProgramData, "Package Cache");
     }
 
+    /// <summary>Folder names at the top of a disk that belong to Windows.</summary>
+    public static readonly string[] SystemFolders =
+        ["Windows", "Program Files", "Program Files (x86)", "ProgramData", "Recovery", "$Recycle.Bin", "System Volume Information"];
+
     /// <summary>A model can mislabel a whole profile as a cache, so look two levels down for names that give it away.</summary>
     static bool HoldsProtected(string folder)
     {
@@ -99,6 +103,15 @@ public sealed class DeletionSafety(KnownPaths paths)
         foreach (var root in Untouchable())
             if (PathRules.IsSameOrInside(target, root))
                 return SafetyDecision.No("This belongs to Windows or an installed program.", "Bu, Windows'a veya yüklü bir programa ait.");
+
+        // Every disk can hold a Windows or programs of its own; files and projects are never taken from those.
+        if (gate is DeletionGate.UserFile or DeletionGate.ProjectArtifact)
+        {
+            var root = Path.GetPathRoot(target)!;
+            foreach (var name in SystemFolders)
+                if (PathRules.IsSameOrInside(target, root + name))
+                    return SafetyDecision.No("This belongs to Windows or an installed program.", "Bu, Windows'a veya yüklü bir programa ait.");
+        }
 
         foreach (var keep in NeverRemove())
         {

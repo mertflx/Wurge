@@ -139,7 +139,7 @@ async Task RunAiStep(string? chosen, bool once)
 void Watch(TextWriter log) => engine.Event += (name, data) =>
 {
     if (name == "aiLog") log.WriteLine(data);
-    else if (name == "step" && data is StepUpdate { Phase: "scanning" } u) Console.Error.WriteLine(StepName(u.Step) + "…");
+    else if (name == "step" && data is StepUpdate { Phase: "scanning", Items: null } u) Console.Error.WriteLine(StepName(u.Step) + "…");
 };
 
 string StepName(ScanStep step) => step switch

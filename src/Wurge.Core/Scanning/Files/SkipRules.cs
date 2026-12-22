@@ -40,6 +40,8 @@ internal static class SkipRules
     public static bool SkipByName(string path, string name, FileAttributes attributes, KnownPaths paths)
     {
         if (name.StartsWith('.') || (attributes & FileAttributes.Hidden) != 0 || IsManagedName(name)) return true;
+        // "D:\Windows" or "E:\ProgramData": the same folders on any other disk.
+        if (Path.GetDirectoryName(path) == Path.GetPathRoot(path) && Safety.DeletionSafety.SystemFolders.Contains(name, StringComparer.OrdinalIgnoreCase)) return true;
         if (SystemTrees(paths).Any(t => PathRules.IsSameOrInside(path, t))) return true;
         return (attributes & FileAttributes.ReparsePoint) != 0 && PathRules.IsLink(path, attributes);
     }

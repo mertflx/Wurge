@@ -28,6 +28,8 @@ public sealed record Settings
     public long LargeFileMinBytes { get; init; } = 100_000_000;
     public List<string> Excluded { get; init; } = [];
     public List<string> ExtraFolders { get; init; } = [];
+    /// <summary>The picked disk ("D:\\"); null is the one Windows is on.</summary>
+    public string? Drive { get; init; }
     public bool Onboarded { get; init; }
     public bool AiConsent { get; init; }
     public string? AiModel { get; init; }

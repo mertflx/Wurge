@@ -5,7 +5,7 @@ import { t, L, size, setLang } from "./i18n.js";
 export { h, html, render, useState, useEffect, useRef, useMemo };
 
 export const S = {
-  ready: false, page: "overview", settings: {}, disk: { total: 0, free: 0 }, binBytes: 0, history: [], lifetimeBytes: 0,
+  ready: false, page: "overview", settings: {}, disk: { total: 0, free: 0 }, drives: [], systemRoot: "C:\\", binBytes: 0, history: [], lifetimeBytes: 0,
   steps: {}, aiLog: [], sheet: null, menu: null, done: null, progress: null, busy: false, blur: false, now: Date.now(),
   view: {}, onboarding: null, models: null,
 };
@@ -67,36 +67,45 @@ export const step = s => S.steps[s] ?? {};
 export const active = s => step(s).phase === "scanning" || step(s).phase === "waiting";
 export const scan = steps => run(call("scan", { steps }));
 const inside = (p, f) => p.toLowerCase() === f.toLowerCase() || p.toLowerCase().startsWith(f.toLowerCase().replace(/\\$/, "") + "\\");
+/** Every list and figure is about the picked disk. An app that names no folder counts as being on the Windows one. */
+export const onDrive = i => { const p = i.paths?.[0] ?? i.installLocation ?? i.path ?? S.systemRoot; return !S.disk.root || (p || S.systemRoot).toLowerCase().startsWith(S.disk.root.toLowerCase()); };
+export const otherDrive = () => !!S.disk.root && S.disk.root.toLowerCase() !== S.systemRoot.toLowerCase();
+export const apps = () => (step("Apps").apps ?? []).filter(onDrive);
+export const tools = () => (step("CommandLineTools").tools ?? []).filter(onDrive);
+export async function pickDrive(drive) {
+  await run(call("stop"));
+  for (const v of Object.values(S.view)) v.sel.clear();
+  await run(save({ drive }).then(() => scan(EVERYTHING)));
+}
 export const items = s => {
-  const all = step(s).items ?? [], skip = S.settings.excluded ?? [];
+  const all = (step(s).items ?? []).filter(onDrive), skip = S.settings.excluded ?? [];
   return skip.length ? all.filter(i => !i.paths.every(p => skip.some(f => inside(p, f)))) : all;
 };
 export const sum = (list, f = i => i.sizeBytes) => list.reduce((a, i) => a + f(i), 0);
-/** Apps and extra folders can live on another drive; the Overview is about the one Windows is on. */
-const onSystemDrive = i => { const p = i.paths?.[0] ?? i.installLocation ?? i.path; return !p || !S.disk.root || p.toLowerCase().startsWith(S.disk.root.toLowerCase()); };
 /** What a step holds now, or what it held last time (dim) after a restart. */
 export function figures(s) {
   const st = step(s);
-  const list = st.items ? items(s) : st.apps ?? st.tools;
-  if (list) return { count: list.length, bytes: sum(list), here: sum(list.filter(onSystemDrive)), safe: sum(list.filter(i => i.safety === "Safe")), at: st.at, live: true };
+  const list = st.items ? items(s) : st.apps ? apps() : st.tools ? tools() : null;
+  if (list) return { count: list.length, bytes: sum(list), here: sum(list), safe: sum(list.filter(i => i.safety === "Safe")), at: st.at, live: true };
   const last = S.settings.lastScan?.[s];
   return last ? { count: last.count, bytes: last.bytes, here: last.systemBytes ?? last.bytes, safe: last.safeBytes, at: last.at, live: false } : null;
 }
 export const safeItems = () => [...items("Caches"), ...items("DevTools")].filter(i => i.safety === "Safe");
 
 // ---- Cleaning ----
-export async function clean(ids, source) {
+export async function clean(ids, source, permanent = false) {
   update({ sheet: null, menu: null, busy: true, progress: { done: 0, total: ids.length, title: "", bytesMoved: 0 } });
   try {
-    const r = await call("clean", { ids, source });
+    const r = await call("clean", { ids, source, permanent });
     for (const v of Object.values(S.view)) ids.forEach(i => v.sel.delete(i));
     finish(r);
   } catch (e) { update({ busy: false, progress: null, sheet: { kind: "error", text: e.message } }); }
 }
 export function finish(r) { Object.assign(S, r.status); update({ busy: false, progress: null, done: r.report }); }
-export async function confirm(list, source) {
+/** `sure` opens straight on the "delete for good" step. */
+export async function confirm(list, source, sure = false) {
   const inUse = await call("inUse", { ids: list.map(i => i.id) }).catch(() => ({}));
-  update({ sheet: { kind: "confirm", list, source, inUse } });
+  update({ sheet: { kind: "confirm", list, source, inUse, sure } });
 }
 
 // ---- Pieces ----

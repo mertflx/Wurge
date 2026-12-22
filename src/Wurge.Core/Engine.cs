@@ -27,7 +27,6 @@ public sealed record StepUpdate(ScanStep Step, string Phase)
 }
 
 public sealed record AppPlan(InstalledApp App, bool Running, IReadOnlyList<ScanItem> Leftovers);
-public sealed record DiskInfo(string Root, long Total, long Free);
 
 /// <summary>Everything the window, the tray and the command line do goes through here. No UI types.</summary>
 public sealed class Engine
@@ -52,6 +51,9 @@ public sealed class Engine
     readonly Dictionary<ScanStep, StepUpdate> state = [];
     readonly Dictionary<string, ScanItem> planned = new(StringComparer.Ordinal);
     CancellationTokenSource stop = new();
+    /// <summary>Which scan asked for each step last.</summary>
+    readonly Dictionary<ScanStep, int> queuedBy = [];
+    int scans;
 
     public OpenCodeClient OpenCode { get; }
     public event Action<string, object?>? Event;
@@ -76,9 +78,14 @@ public sealed class Engine
     public string Lang => Settings.EffectiveLanguage;
     public bool IsCleaning => cleaning.CurrentCount == 0;
 
+    string SystemRoot => Path.GetPathRoot(paths.Windows)!;
+
+    /// <summary>The disk the user picked, or the one Windows is on when none is picked or it is gone.</summary>
+    public string SelectedRoot => Settings.Drive is { Length: > 0 } d && Drives.Local().Any(x => x.Root.Equals(d, StringComparison.OrdinalIgnoreCase)) ? d : SystemRoot;
+
     public DiskInfo Disk()
     {
-        var root = Path.GetPathRoot(paths.Windows)!;
+        var root = SelectedRoot;
         try { var d = new DriveInfo(root); return new(root, d.TotalSize, d.TotalFreeSpace); } catch { return new(root, 0, 0); }
     }
 
@@ -91,15 +98,20 @@ public sealed class Engine
         foreach (var p in patch.EnumerateObject()) node[p.Name] = System.Text.Json.Nodes.JsonNode.Parse(p.Value.GetRawText());
         var changed = node.Deserialize<Settings>(Json.Options)!;
         // The first scheduled clean comes one full period after switching it on.
+        // The remembered figures belong to the disk they were measured on.
+        if (changed.Drive != s.Drive) changed = changed with { LastScan = [] };
         return changed.AutoClean && !s.AutoClean ? changed with { LastAutoClean = DateTime.Now } : changed;
     });
 
     public ScanContext Context(Action<ScanItem>? found = null)
     {
         var s = Settings;
+        var root = SelectedRoot;
+        // Another disk has no home folders, so the whole of it is searched for large files and old projects.
+        IReadOnlyList<string> extra = root.Equals(SystemRoot, StringComparison.OrdinalIgnoreCase) ? s.ExtraFolders : [.. s.ExtraFolders, root];
         return new()
         {
-            Paths = paths, Excluded = s.Excluded, ExtraFolders = s.ExtraFolders,
+            Paths = paths, Excluded = s.Excluded, ExtraFolders = extra,
             StaleProjectMonths = s.StaleProjectMonths, LargeFileMinBytes = s.LargeFileMinBytes, OnFound = found,
         };
     }
@@ -115,9 +127,15 @@ public sealed class Engine
 
     public async Task ScanAsync(IReadOnlyList<ScanStep> steps)
     {
-        foreach (var s in steps) Phase(s, "waiting");
         CancellationToken ct;
-        lock (gate) ct = stop.Token;
+        int scan;
+        lock (gate)
+        {
+            ct = stop.Token;
+            scan = ++scans;
+            foreach (var s in steps) queuedBy[s] = scan;
+        }
+        foreach (var s in steps) Phase(s, "waiting");
         var left = new Queue<ScanStep>(steps);
         try
         {
@@ -140,7 +158,13 @@ public sealed class Engine
             }
             finally { scanning.Release(); }
         }
-        catch (OperationCanceledException) { foreach (var s in left) Phase(s, "idle"); }
+        catch (OperationCanceledException)
+        {
+            // A scan stopped late must not blank the steps a newer one is already waiting for.
+            List<ScanStep> mine;
+            lock (gate) mine = [.. left.Where(s => queuedBy[s] == scan)];
+            foreach (var s in mine) Phase(s, "idle");
+        }
     }
 
     async Task<StepUpdate> RunStep(ScanStep step, CancellationToken ct)
@@ -149,9 +173,11 @@ public sealed class Engine
         switch (step)
         {
             case ScanStep.Caches: return Items(step, await caches.ScanAsync(context, ct));
-            case ScanStep.DevTools: return Items(step, await devTools.ScanAsync(context, ct));
+            case ScanStep.DevTools: return Items(step, await devTools.ScanAsync(context with { OnFound = Arriving(step) }, ct));
             case ScanStep.LargeFiles:
                 var files = await largeFiles.ScanAsync(context, ct);
+                // The list shows at once; reading file contents for duplicates can take minutes on a hard disk.
+                Publish(Items(step, files));
                 return Items(step, files) with { Duplicates = await new DuplicateFinder().FindAsync(files, ct) };
             case ScanStep.Apps: return new(step, "ready") { Apps = await appScanner.ScanAsync(ct), At = DateTime.Now };
             case ScanStep.Leftovers: return Items(step, await leftovers.ScanAsync(context, ct));
@@ -162,6 +188,18 @@ public sealed class Engine
             case ScanStep.Ai: return await RunAi(context, ct);
             default: throw new ArgumentOutOfRangeException(nameof(step));
         }
+    }
+
+    /// <summary>Puts each row on screen as soon as it is measured: a first read of a hard disk takes minutes.</summary>
+    Action<ScanItem> Arriving(ScanStep step)
+    {
+        // Rows from the last scan stay until the new ones replace them.
+        var rows = (StateOf(step)?.Items ?? []).ToDictionary(i => i.Id);
+        return item =>
+        {
+            rows[item.Id] = item;
+            Publish(new(step, "scanning") { Items = [.. rows.Values.OrderByDescending(i => i.SizeBytes)], At = DateTime.Now });
+        };
     }
 
     static StepUpdate Items(ScanStep step, IReadOnlyList<ScanItem> items) => new(step, "ready") { Items = items, At = DateTime.Now };
@@ -194,15 +232,15 @@ public sealed class Engine
         return Items(ScanStep.Ai, result.Items) with { Error = result.Error, Asked = result.Asked };
     }
 
-    bool OnSystemDrive(string? path) => string.IsNullOrEmpty(path) || path.StartsWith(Path.GetPathRoot(paths.Windows)!, StringComparison.OrdinalIgnoreCase);
+    bool OnSelectedDrive(string? path) => (string.IsNullOrEmpty(path) ? SystemRoot : path).StartsWith(SelectedRoot, StringComparison.OrdinalIgnoreCase);
 
     void Record(ScanStep step)
     {
         var u = StateOf(step);
         if (u is null || u.Error is not null) return;
         var record = u.Items is { } items ? new StepRecord(DateTime.Now, items.Count, items.Sum(i => i.SizeBytes), items.Where(i => i.Safety == SafetyLevel.Safe).Sum(i => i.SizeBytes),
-                items.Where(i => OnSystemDrive(i.Paths[0])).Sum(i => i.SizeBytes))
-            : u.Apps is { } apps ? new(DateTime.Now, apps.Count, apps.Sum(a => a.SizeBytes), 0, apps.Where(a => OnSystemDrive(a.InstallLocation)).Sum(a => a.SizeBytes))
+                items.Where(i => OnSelectedDrive(i.Paths[0])).Sum(i => i.SizeBytes))
+            : u.Apps is { } apps ? new(DateTime.Now, apps.Count, apps.Sum(a => a.SizeBytes), 0, apps.Where(a => OnSelectedDrive(a.InstallLocation)).Sum(a => a.SizeBytes))
             : u.Tools is { } tools ? new(DateTime.Now, tools.Count, tools.Sum(t => t.SizeBytes), 0) : null;
         if (record is not null) settings.Update(s => s with { LastScan = new(s.LastScan) { [step.ToString()] = record } });
     }
@@ -249,7 +287,7 @@ public sealed class Engine
             .Where(x => x.Owner is not null).ToDictionary(x => x.Id, x => x.Owner!);
     }
 
-    public async Task<CleanReport> CleanAsync(IReadOnlyList<string> ids, string source)
+    public async Task<CleanReport> CleanAsync(IReadOnlyList<string> ids, string source, bool permanent = false)
     {
         await cleaning.WaitAsync();
         try
@@ -258,7 +296,9 @@ public sealed class Engine
             // One click and the schedule take Safe items only, whatever the caller asked for.
             if (source is "safe" or "scheduled") items = [.. items.Where(i => i.Safety == SafetyLevel.Safe && i.Gate is DeletionGate.Cache or DeletionGate.ProjectArtifact)];
             if (source is "scheduled") { var running = RunningProcesses(); items = [.. items.Where(i => !i.OwnerProcesses.Any(running.Contains))]; }
-            var report = await Task.Run(() => cleaner.Clean(items, source, Lang, StillOffered, p => Event?.Invoke("cleanProgress", p)));
+            // A schedule runs with nobody watching: it only ever moves to the Recycle Bin.
+            if (source is "scheduled") permanent = false;
+            var report = await Task.Run(() => cleaner.Clean(items, source, Lang, StillOffered, p => Event?.Invoke("cleanProgress", p), permanent: permanent));
             Remember(report);
             Forget(items);
             return report;

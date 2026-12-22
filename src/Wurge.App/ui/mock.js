@@ -19,14 +19,15 @@ const data = {
 const LOG = ["# Kuralların tanımadığı büyük uygulama klasörleri aranıyor…", "# 5 klasör bulundu", "> opencode run --agent plan --format json --title Wurge -m opencode/big-pickle", "  installer %LOCALAPPDATA%\\canva-updater", "  log       %APPDATA%\\UnityHub\\logs", "  cache     %LOCALAPPDATA%\\Overwolf\\BrowserCache", "  keep      %APPDATA%\\Blender Foundation", "  unsure    %LOCALAPPDATA%\\Contoso", "# Bitti: 3 öneri"];
 export function create(send) {
   const settings = { language: q.get("lang") ?? "en", theme: q.get("theme") ?? "dark", keepInTray: true, scanOnOpen: true, onboarded: !q.has("onboarding"), aiConsent: q.has("consent"), autoCleanEvery: "monthly", staleProjectMonths: 6, largeFileMinBytes: 1e8, excluded: [], extraFolders: [], lastScan: {} };
-  const status = { disk: { total: 494e9, free: 86e9 }, binBytes: 1.811e8, history: [], lifetimeBytes: 0 };
+  const drives = [{ root: "C:\\", total: 494e9, free: 86e9, label: "" }, { root: "D:\\", total: 1000e9, free: 91e9, label: "Data" }];
+  const status = { disk: drives[0], drives, systemRoot: "C:\\", binBytes: 1.811e8, history: [], lifetimeBytes: 0 };
   const reply = {
     init: () => ({ ...status, settings, steps: {}, lang: settings.language, systemDark: true, version: "1.0.0", openCode: true }),
-    setSettings: a => { Object.assign(settings, a); return { settings: { ...settings }, lang: settings.language === "tr" ? "tr" : "en" }; },
+    setSettings: a => { Object.assign(settings, a); if (a.drive) status.disk = drives.find(d => d.root === a.drive); return { disk: status.disk, settings: { ...settings }, lang: settings.language === "tr" ? "tr" : "en" }; },
     scan: async ({ steps }) => { for (const step of steps) send({ event: "step", data: { step, phase: "waiting" } }); for (const step of steps) { send({ event: "step", data: { step, phase: "scanning" } }); if (step === "Ai") for (const line of LOG) send({ event: "aiLog", data: line }); await new Promise(r => setTimeout(r, +(q.get("delay") ?? 60))); send({ event: "step", data: { step, phase: "ready", at: new Date().toISOString(), ...data[step] } }); } },
     inUse: () => ({ c3: "Discord" }), aiModels: () => [{ id: "opencode/big-pickle", free: true }],
     uninstallPlan: ({ ids }) => ids.map(id => ({ app: data.Apps.apps.find(a => a.id === id), running: true, leftovers: data.Leftovers.items })),
-    clean: async ({ ids }) => { await new Promise(r => setTimeout(r, 400)); const all = Object.values(data).flatMap(d => d.items ?? []).filter(i => ids.includes(i.id)); const bytes = all.reduce((a, i) => a + i.sizeBytes, 0); const report = { at: new Date().toISOString(), source: "manual", bytesMoved: bytes, seconds: 3.2, moved: all.map(i => ({ title: i.title.en, path: i.paths[0], bytes: i.sizeBytes })), failed: [] }; status.history = [report]; status.lifetimeBytes += bytes; return { report, status }; },
+    clean: async ({ ids, permanent }) => { await new Promise(r => setTimeout(r, 400)); const all = Object.values(data).flatMap(d => d.items ?? []).filter(i => ids.includes(i.id)); const bytes = all.reduce((a, i) => a + i.sizeBytes, 0); const report = { permanent, at: new Date().toISOString(), source: "manual", bytesMoved: bytes, seconds: 3.2, moved: all.map(i => ({ title: i.title.en, path: i.paths[0], bytes: i.sizeBytes })), failed: [] }; status.history = [report]; status.lifetimeBytes += bytes; return { report, status }; },
   };
   return async (id, method, args) => { try { send({ id, result: await reply[method]?.(args) }); } catch (e) { send({ id, error: e.message }); } };
 }

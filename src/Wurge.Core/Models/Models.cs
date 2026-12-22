@@ -95,6 +95,8 @@ public sealed record CleanReport
     public DateTime At { get; init; } = DateTime.Now;
     /// <summary>manual, scheduled, uninstall, leftovers, largeFiles, ai.</summary>
     public string Source { get; init; } = "manual";
+    /// <summary>True: deleted for good instead of moved to the Recycle Bin.</summary>
+    public bool Permanent { get; init; }
     public long BytesMoved { get; init; }
     public double Seconds { get; init; }
     public IReadOnlyList<RemovedItem> Moved { get; init; } = [];

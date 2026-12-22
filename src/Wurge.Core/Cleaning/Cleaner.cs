@@ -15,7 +15,7 @@ public sealed class Cleaner(DeletionSafety safety, IRecycleBin bin)
         "Geri Dönüşüm Kutusu'na sığmıyor. Kutuyu boşaltın veya sınırını artırın, sonra yeniden deneyin.");
 
     public CleanReport Clean(IReadOnlyList<ScanItem> items, string source, string lang,
-        Func<ScanItem, string, bool> stillOffered, Action<CleanProgress>? progress = null, CancellationToken ct = default)
+        Func<ScanItem, string, bool> stillOffered, Action<CleanProgress>? progress = null, CancellationToken ct = default, bool permanent = false)
     {
         var clock = Stopwatch.StartNew();
         var moved = new List<RemovedItem>();
@@ -32,13 +32,32 @@ public sealed class Cleaner(DeletionSafety safety, IRecycleBin bin)
                 var decision = safety.Evaluate(path, item.Gate, item.ContentsOnly, p => stillOffered(item, p));
                 var size = FolderSizer.Measure(path, ct).Bytes;
                 if (!decision.Allowed) { failed.Add(new(title, path, size, decision.Reason!)); continue; }
-                var (gone, reason) = MoveOne(path, size, item);
+                var (gone, reason) = permanent ? EraseOne(path, size, item) : MoveOne(path, size, item);
                 if (gone > 0 || reason is null) { moved.Add(new(title, path, gone)); bytes += gone; }
                 if (reason is not null) failed.Add(new(title, path, Math.Max(0, size - gone), reason));
             }
         }
         progress?.Invoke(new(items.Count, items.Count, "", bytes));
-        return new CleanReport { Source = source, BytesMoved = bytes, Seconds = clock.Elapsed.TotalSeconds, Moved = moved, Failed = failed };
+        return new CleanReport { Source = source, Permanent = permanent, BytesMoved = bytes, Seconds = clock.Elapsed.TotalSeconds, Moved = moved, Failed = failed };
+    }
+
+    static (long Gone, LText? Reason) EraseOne(string path, long size, ScanItem item)
+    {
+        LText? reason = null;
+        if (!item.ContentsOnly) reason = Eraser.Erase(path);
+        else
+        {
+            string[] children;
+            try { children = Directory.GetFileSystemEntries(path); } catch { return (0, new("Windows wouldn't let Wurge read it.", "Windows, Wurge'ün bunu okumasına izin vermedi.")); }
+            foreach (var child in children)
+            {
+                try { if (PathRules.IsLink(child, File.GetAttributes(child))) continue; } catch { continue; }
+                var failed = Eraser.Erase(child);
+                reason ??= failed;
+            }
+        }
+        var left = Directory.Exists(path) || File.Exists(path) ? FolderSizer.Measure(path).Bytes : 0;
+        return (Math.Max(0, size - left), reason);
     }
 
     (long Gone, LText? Reason) MoveOne(string path, long size, ScanItem item)

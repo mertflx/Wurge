@@ -10,7 +10,7 @@ namespace Wurge.Core.Scanning.Caches;
 internal sealed class ProjectArtifacts(ScanContext context)
 {
     const long ActiveMinimumBytes = 100_000_000;
-    const int HomeDepth = 5, ExtraDepth = 12, ActivityLimit = 20_000;
+    const int HomeDepth = 5, DriveDepth = 6, ExtraDepth = 12, ActivityLimit = 20_000;
 
     /// <param name="Folder">Relative to the project folder.</param>
     /// <param name="Proof">Given the project folder, is this really that artifact?</param>
@@ -85,7 +85,7 @@ internal sealed class ProjectArtifacts(ScanContext context)
     IEnumerable<(string Root, int Depth, bool Extra)> Roots()
     {
         foreach (var extra in context.ExtraFolders)
-            if (PathRules.Normalize(extra) is { Length: > 0 } e && Directory.Exists(e)) yield return (e, ExtraDepth, true);
+            if (PathRules.Normalize(extra) is { Length: > 0 } e && Directory.Exists(e)) yield return (e, Path.GetPathRoot(e) == e ? DriveDepth : ExtraDepth, true);
         var p = context.Paths;
         foreach (var dir in Children(p.Home))
             if (CanEnter(dir)) yield return (dir, HomeDepth, false);

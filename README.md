@@ -35,7 +35,9 @@ Görüntüler örnek veriyle alınmıştır.
 
 ## Güvenlik
 
-- Dosyalar yalnızca Geri Dönüşüm Kutusu'na gider. Kutuya sığmayan öğe silinmez, yerinde kalır. Wurge kutuyu boşaltmaz.
+- Temizlik varsayılan olarak Geri Dönüşüm Kutusu'na gider. Kutuya sığmayan öğe silinmez, yerinde kalır. Wurge kutuyu boşaltmaz.
+- **Kalıcı olarak sil** yalnızca siz seçip ikinci kez onaylarsanız çalışır; aynı güvenlik denetimlerinden geçer, geri alınamaz. Zamanlanmış temizlik hiçbir zaman kalıcı silmez.
+- Birden fazla disk varsa Genel Bakış'tan disk seçilebilir. Uygulama önbellekleri Windows diskindedir; diğer disklerde büyük dosyalar, eski proje klasörleri ve kurulu uygulamalar aranır.
 - Her yol, taşınmadan hemen önce yeniden denetlenir. Windows, Program Files, bağlantılı klasörler ve parola/geçmiş/ayar klasörleri reddedilir.
 - Tek tıkla ve zamanlanmış temizlik yalnızca **Güvenle Temizlenebilir** öğeleri alır.
 - İstisna: komut satırı araçlarını kendi paket yöneticisi kaldırır, uygulamaları kendi kaldırma programı. Bunlar kutuya gitmez.

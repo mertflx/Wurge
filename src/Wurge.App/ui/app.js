@@ -26,17 +26,23 @@ const close = () => update({ sheet: null });
 const Sheet = ({ title, intro, children, foot, note }) => html`<div class="scrim" onMouseDown=${e => e.target === e.currentTarget && close()}><div class="sheet" role="dialog" aria-modal="true" aria-label=${title}><div><h2>${title}</h2>${intro && html`<p class="intro">${intro}</p>`}</div>${note}<div class="list">${children}</div><div class="sfoot">${foot}</div></div></div>`;
 const Cand = ({ i }) => html`<div class="cand"><span class="ico"><${ItemIcon} i=${i} s=${24} /></span><div class="tx"><div>${L(i.title)}</div><p title=${i.paths.join("\n")}>${i.paths[0]}${i.paths.length > 1 ? ` +${i.paths.length - 1}` : ""}</p></div><b>${size(i.sizeBytes)}</b></div>`;
 const firstNames = l => l.length > 2 ? t("{0} and {1} more", l[0], l.length - 1) : l.join(", ");
-function Confirm({ list, source, inUse }) {
+// Deleting for good is always a second, separate yes.
+const Forever = () => html`<div class="note bad"><${Icon} n="triangle-alert" s=${14} /><span>${t("This can't be undone. The items are deleted for good and don't go to the Recycle Bin.")}</span></div>`;
+const binFoot = (sheet, list, source) => sheet.sure
+  ? html`<span>${t("Deleting {0} for good", size(sum(list)))}</span><${Btn} onClick=${() => { sheet.sure = false; update(); }}>${t("Back")}</${Btn}><${Btn} k="destructive" onClick=${() => clean(list.map(i => i.id), source, true)}>${t("Permanently delete {0}", list.length)}</${Btn}>`
+  : html`<span>${t("Moving {0} to the Recycle Bin", size(sum(list)))}</span><${Btn} onClick=${close}>${t("Cancel")}</${Btn}><${Btn} k="soft" icon="x" onClick=${() => { sheet.sure = true; update(); }}>${t("Delete permanently")}</${Btn}><${Btn} k="destructive" onClick=${() => clean(list.map(i => i.id), source)}>${t("Move {0} to Recycle Bin", list.length)}</${Btn}>`;
+function Confirm({ sheet }) {
+  const { list, source, inUse } = sheet;
   const check = list.filter(i => i.safety !== "Safe").sort((a, b) => b.sizeBytes - a.sizeBytes), safe = list.filter(i => i.safety === "Safe").sort((a, b) => b.sizeBytes - a.sizeBytes), openApps = [...new Set(Object.values(inUse))];
-  return html`<${Sheet} title=${t("Move selected items to the Recycle Bin?")} intro=${t("You can put anything back if you change your mind.")}
-    note=${html`${check.length > 0 && html`<div class="note check"><${Icon} n="triangle-alert" s=${14} /><span>${t("{0} may hold something you'd miss. If you're unsure, cancel and untick it.", firstNames(check.map(i => L(i.title))))}</span></div>`}${openApps.length > 0 && html`<div class="note"><${Icon} n="info" s=${14} /><span>${t("{0} is open. Files it's using stay where they are. Close it first to clean everything.", firstNames(openApps))}</span></div>`}`}
-    foot=${html`<span>${t("Moving {0} to the Recycle Bin", size(sum(list)))}</span><${Btn} onClick=${close}>${t("Cancel")}</${Btn}><${Btn} k="destructive" onClick=${() => clean(list.map(i => i.id), source)}>${t("Move {0} to Recycle Bin", list.length)}</${Btn}>`}>
+  return html`<${Sheet} title=${t(sheet.sure ? "Permanently delete selected items?" : "Move selected items to the Recycle Bin?")} intro=${sheet.sure ? "" : t("You can put anything back if you change your mind.")}
+    note=${html`${sheet.sure && html`<${Forever} />`}${check.length > 0 && html`<div class="note check"><${Icon} n="triangle-alert" s=${14} /><span>${t("{0} may hold something you'd miss. If you're unsure, cancel and untick it.", firstNames(check.map(i => L(i.title))))}</span></div>`}${openApps.length > 0 && html`<div class="note"><${Icon} n="info" s=${14} /><span>${t("{0} is open. Files it's using stay where they are. Close it first to clean everything.", firstNames(openApps))}</span></div>`}`}
+    foot=${binFoot(sheet, list, source)}>
     ${check.length > 0 && html`<h5>${t("Check First")}</h5>${check.map(i => html`<${Cand} i=${i} />`)}`}${safe.length > 0 && html`<h5>${t("Safe to Clean")}</h5>${safe.map(i => html`<${Cand} i=${i} />`)}`}</${Sheet}>`;
 }
 function Duplicates({ sheet }) {
   const extra = sheet.groups.flatMap(g => g.list.filter(i => i.id !== sheet.keep[g.id]));
   return html`<${Sheet} title=${t("Delete extra copies")} intro=${t("Every copy is identical, so keeping any one is safe. Wurge suggests one to keep. The rest go to the Recycle Bin. Click a copy to keep it instead.")}
-    foot=${html`<span>${t("Moving {0} to the Recycle Bin", size(sum(extra)))}</span><${Btn} onClick=${close}>${t("Cancel")}</${Btn}><${Btn} k="destructive" onClick=${() => clean(extra.map(i => i.id), "largeFiles")}>${t("Move {0} to Recycle Bin", extra.length)}</${Btn}>`}>
+    note=${sheet.sure && html`<${Forever} />`} foot=${binFoot(sheet, extra, "largeFiles")}>
     ${sheet.groups.map(g => html`<h5>${t("{0} each", size(g.eachBytes))}</h5>${g.list.map(i => { const keep = sheet.keep[g.id] === i.id; return html`<button class="cand" role="radio" aria-checked=${keep} onClick=${() => { sheet.keep[g.id] = i.id; update(); }}><${Check} round on=${keep} /><div class="tx"><div>${L(i.title)}</div><p title=${i.paths[0]}>${i.paths[0]}</p></div><span class="badge ${keep ? "safe" : ""}">${t(keep ? "Keep" : "Bin")}</span></button>`; })}`)}</${Sheet}>`;
 }
 function Uninstall({ sheet }) {
@@ -72,15 +78,15 @@ function Folders({ sheet }) {
 const SOURCES = { manual: "Manual clean", safe: "Clean Safe Items", scheduled: "Automatic clean", uninstall: "Uninstalled app", leftovers: "Leftovers", largeFiles: "Large Files", ai: "AI suggestions" };
 function HistorySheet({ sheet }) {
   const d = x => new Date(x).toLocaleString(getLang(), { dateStyle: "medium", timeStyle: "short" }), e = sheet.entry;
-  if (e) return html`<${Sheet} title=${t(SOURCES[e.source] ?? "Manual clean")} intro=${d(e.at) + " · " + size(e.bytesMoved)} foot=${html`<${Btn} onClick=${() => update({ sheet: { kind: "history" } })}>${t("Back")}</${Btn}><span></span><${Btn} onClick=${() => run(call("openBin"))}>${t("Open the Recycle Bin")}</${Btn}><${Btn} k="primary" onClick=${close}>${t("Done")}</${Btn}>`}>
-    ${e.moved.length > 0 && html`<h5>${t("Moved to the Recycle Bin")}</h5>${e.moved.slice(0, 300).map(m => html`<div class="cand"><div class="tx"><div>${m.title}</div><p title=${m.path}>${m.path}</p></div><b>${size(m.bytes)}</b></div>`)}`}
+  if (e) return html`<${Sheet} title=${t(SOURCES[e.source] ?? "Manual clean")} intro=${d(e.at) + " · " + size(e.bytesMoved)} foot=${html`<${Btn} onClick=${() => update({ sheet: { kind: "history" } })}>${t("Back")}</${Btn}><span></span>${!e.permanent && html`<${Btn} onClick=${() => run(call("openBin"))}>${t("Open the Recycle Bin")}</${Btn}>`}<${Btn} k="primary" onClick=${close}>${t("Done")}</${Btn}>`}>
+    ${e.moved.length > 0 && html`<h5>${t(e.permanent ? "Permanently deleted" : "Moved to the Recycle Bin")}</h5>${e.moved.slice(0, 300).map(m => html`<div class="cand"><div class="tx"><div>${m.title}</div><p title=${m.path}>${m.path}</p></div><b>${size(m.bytes)}</b></div>`)}`}
     ${e.failed.length > 0 && html`<h5>${t("Not removed")}</h5>${e.failed.slice(0, 300).map(m => html`<div class="cand"><div class="tx"><div>${m.title}</div><p title=${m.path}>${m.path}</p><p class="wrap">${L(m.reason)}</p></div></div>`)}`}</${Sheet}>`;
-  return html`<${Sheet} title=${t("Cleaning history")} foot=${html`${S.history.length > 0 && html`<${Btn} k="quiet" onClick=${() => run(call("clearHistory").then(r => { Object.assign(S, r); update(); }))}>${t("Clear history")}</${Btn}>`}<span></span><${Btn} k="primary" onClick=${close}>${t("Done")}</${Btn}>`}>${S.history.length ? S.history.map(x => html`<button class="cand" onClick=${() => update({ sheet: { kind: "history", entry: x } })}><${Icon} n=${x.source === "ai" ? "sparkles" : x.source === "scheduled" ? "clock" : "trash-2"} s=${16} /><div class="tx"><div>${t(SOURCES[x.source] ?? "Manual clean")}</div><p>${d(x.at)} · ${t("{0} items to the Recycle Bin", x.moved.length)}${x.failed.length ? " · " + t("{0} items couldn't be cleaned", x.failed.length) : ""}</p></div><b>${size(x.bytesMoved)}</b><${Icon} n="chevron-right" s=${13} /></button>`) : html`<div class="empty" style="min-height:160px"><${Icon} n="history" s=${26} w=${1.6} /><p>${t("No cleans yet")}</p></div>`}</${Sheet}>`;
+  return html`<${Sheet} title=${t("Cleaning history")} foot=${html`${S.history.length > 0 && html`<${Btn} k="quiet" onClick=${() => run(call("clearHistory").then(r => { Object.assign(S, r); update(); }))}>${t("Clear history")}</${Btn}>`}<span></span><${Btn} k="primary" onClick=${close}>${t("Done")}</${Btn}>`}>${S.history.length ? S.history.map(x => html`<button class="cand" onClick=${() => update({ sheet: { kind: "history", entry: x } })}><${Icon} n=${x.source === "ai" ? "sparkles" : x.source === "scheduled" ? "clock" : "trash-2"} s=${16} /><div class="tx"><div>${t(SOURCES[x.source] ?? "Manual clean")}</div><p>${d(x.at)} · ${t(x.permanent ? "{0} items permanently deleted" : "{0} items to the Recycle Bin", x.moved.length)}${x.failed.length ? " · " + t("{0} items couldn't be cleaned", x.failed.length) : ""}</p></div><b>${size(x.bytesMoved)}</b><${Icon} n="chevron-right" s=${13} /></button>`) : html`<div class="empty" style="min-height:160px"><${Icon} n="history" s=${26} w=${1.6} /><p>${t("No cleans yet")}</p></div>`}</${Sheet}>`;
 }
 function Sheets() {
   const s = S.sheet; if (!s) return null;
   useEffect(() => { const f = e => e.key === "Escape" && close(); addEventListener("keydown", f); return () => removeEventListener("keydown", f); }, []);
-  return s.kind === "confirm" ? html`<${Confirm} ...${s} />` : s.kind === "duplicates" ? html`<${Duplicates} sheet=${s} />` : s.kind === "uninstall" ? html`<${Uninstall} sheet=${s} />` : s.kind === "tools" ? html`<${Tools} ...${s} />`
+  return s.kind === "confirm" ? html`<${Confirm} sheet=${s} />` : s.kind === "duplicates" ? html`<${Duplicates} sheet=${s} />` : s.kind === "uninstall" ? html`<${Uninstall} sheet=${s} />` : s.kind === "tools" ? html`<${Tools} ...${s} />`
     : s.kind === "folders" ? html`<${Folders} sheet=${s} />` : s.kind === "history" ? html`<${HistorySheet} sheet=${s} />` : html`<${Sheet} title=${t("Something went wrong")} intro=${s.text} foot=${html`<span></span><${Btn} k="primary" onClick=${close}>${t("OK")}</${Btn}>`} />`;
 }
 
@@ -88,7 +94,7 @@ function Sheets() {
 const ANCHORS = [[2e6, "camera", "more screenshots"], [5e8, "messages-square", "copies of Slack"], [1.3e9, "globe", "copies of Chrome"], [5.4e9, "paintbrush", "copies of Photoshop"], [1.3e10, "monitor", "Windows updates"], [1.13e11, "gamepad-2", "copies of GTA V"]];
 const roomFor = b => b < 5e6 ? null : ANCHORS.map(([n, i, x]) => [Math.floor(b / n), i, x]).filter(a => a[0] >= 2 && a[0] <= 2e4).sort((a, b) => Math.abs(Math.log10(a[0] / 2)) - Math.abs(Math.log10(b[0] / 2)))[0];
 function Counted({ to }) {
-  const [n, set] = useState(matchMedia("(prefers-reduced-motion: reduce)").matches ? to : 0);
+  const [n, set] = useState(0);
   useEffect(() => { const a = performance.now(); let id; const f = now => { const p = Math.min(1, (now - a) / 900); set(to * (1 - (1 - p) ** 3)); if (p < 1) id = requestAnimationFrame(f); }; id = requestAnimationFrame(f); const end = setTimeout(() => set(to), 1000); return () => { cancelAnimationFrame(id); clearTimeout(end); }; }, [to]);
   return size(n);
 }
@@ -97,11 +103,11 @@ function Done() {
   if (S.busy) return html`<div class="done"><div class="mid"><i class="spin" style="width:44px;height:44px;border-width:4px;margin-bottom:16px"></i><div class="s1">${p?.uninstalling ? t("Uninstalling {0}…", p.uninstalling) : t("Cleaning...")}</div><div class="prog"><i style="width:${p?.total ? p.done / p.total * 100 : 0}%"></i></div><div class="foot">${p?.total > 1 ? t("{0} of {1}", p.done, p.total) + " · " : ""}${p?.bytesMoved ? size(p.bytesMoved) : p?.title}</div></div></div>`;
   if (!r) return null;
   const room = roomFor(r.bytesMoved), un = r.source === "uninstall" && r.moved.length, good = r.bytesMoved > 0 || r.tools || un, sec = Math.max(1, Math.round(r.seconds));
-  return html`<div class="done"><div class="mid"><div class="ring"><${Icon} n=${good ? "check" : "minus"} s=${44} w=${2.6} /></div>${r.tools ? html`<div class="s1">${t("{0} tools", r.tools)} · ${t("Done")}</div>` : good ? html`<div class="big"><${Counted} to=${r.bytesMoved} /></div><div class="s1">${un ? r.moved[0].title + (r.moved.length > 1 ? " +" + (r.moved.length - 1) : "") : t("{0} moved to the Recycle Bin", r.moved.length)}</div>` : html`<div class="s1">${t("Nothing was moved")}</div>`}
+  return html`<div class="done"><div class="mid"><div class="ring"><${Icon} n=${good ? "check" : "minus"} s=${44} w=${2.6} /></div>${r.tools ? html`<div class="s1">${t("{0} tools", r.tools)} · ${t("Done")}</div>` : good ? html`<div class="big"><${Counted} to=${r.bytesMoved} /></div><div class="s1">${un ? r.moved[0].title + (r.moved.length > 1 ? " +" + (r.moved.length - 1) : "") : t(r.permanent ? "{0} items permanently deleted" : "{0} moved to the Recycle Bin", r.moved.length)}</div>` : html`<div class="s1">${t("Nothing was moved")}</div>`}
       ${good && room && html`<div class="s2">${t("That's room for")} <span class="pill"><${Icon} n=${room[1]} s=${14} />${room[0].toLocaleString(getLang())} ${t(room[2])}</span></div>`}
       ${good && r.seconds > 0 && html`<div class="s3"><${Icon} n="clock" s=${13} />${t("done in")} ${sec < 90 ? t("{0} seconds", sec) : t("{0} min", Math.round(sec / 60))}</div>`}</div>
     ${r.failed.length > 0 && html`<div class="fails note"><${Icon} n="info" s=${14} /><div><b>${t("{0} items couldn't be cleaned", r.failed.length)}</b>${r.failed.slice(0, 40).map(f => html`<div>${f.title}: ${L(f.reason)}</div>`)}</div></div>`}
-    ${good && !r.tools && html`<div class="hint"><${Icon} n="lightbulb" s=${14} />${t("Empty the Recycle Bin to reclaim this space.")}</div>`}<${Btn} k="primary" z="large" onClick=${() => update({ done: null })}>${t("Done")}</${Btn}></div>`;
+    ${good && !r.tools && !r.permanent && html`<div class="hint"><${Icon} n="lightbulb" s=${14} />${t("Empty the Recycle Bin to reclaim this space.")}</div>`}<${Btn} k="primary" z="large" onClick=${() => update({ done: null })}>${t("Done")}</${Btn}></div>`;
 }
 
 // ---- First run ----
@@ -109,7 +115,7 @@ function Onboarding() {
   const stage = S.onboarding; if (!stage) return null;
   const quick = ["Caches", "DevTools"], finishIt = () => { run(call("setSettings", { onboarded: true }).then(r => { Object.assign(S, r); update({ onboarding: null, page: "overview" }); const rest = EVERYTHING.filter(s => !figures(s)?.live && !active(s)); if (rest.length) scan(rest); })); };
   const busy = quick.some(active), found = sum(safeItems());
-  if (stage === "welcome") return html`<div class="done welcome" key="w"><div class="mid"><img src="icons/app.png" alt="" /><div class="s1">${t("Welcome to")}</div><div class="big">Wurge</div><p style="max-width:380px;color:var(--text2);line-height:19px;margin-top:8px">${t("Clears the cache and junk your PC piles up. Files go to the Recycle Bin, so you can put them back.")}</p></div><${Btn} k="primary" z="large" onClick=${() => { update({ onboarding: "scan" }); scan(quick); }}>${t("Get started")}</${Btn}></div>`;
+  if (stage === "welcome") return html`<div class="done welcome" key="w"><div class="mid"><img src="icons/app.png" alt="" /><div class="s1">${t("Welcome to")}</div><div class="big">Wurge</div><p style="max-width:380px;color:var(--text2);line-height:19px;margin-top:8px">${t("Clears the cache and junk your PC piles up. Files go to the Recycle Bin, so you can put them back, unless you choose to delete them for good.")}</p></div><${Btn} k="primary" z="large" onClick=${() => { update({ onboarding: "scan" }); scan(quick); }}>${t("Get started")}</${Btn}></div>`;
   return html`<div class="done" key="s"><div class="mid">${busy || !figures("DevTools")?.live ? html`<i class="spin" style="width:44px;height:44px;border-width:4px;margin-bottom:16px"></i><div class="s1">${t("Looking for junk on your PC…")}</div>` : html`<div class="big"><${Counted} to=${found} /></div><div class="s1">${t("ready to clean on your PC")}</div>`}</div><${Btn} k="primary" z="large" disabled=${busy || !figures("DevTools")?.live} onClick=${finishIt}>${t("See what Wurge found")}</${Btn}></div>`;
 }
 
@@ -125,8 +131,8 @@ function App() {
 onDraw(() => render(html`<${App} />`, document.getElementById("root")));
 on("step", u => {
   const old = S.steps[u.step] ?? {};
-  // "waiting", "scanning" and "idle" carry no rows: keep the ones on screen.
-  S.steps[u.step] = u.phase === "ready" ? u : { ...old, phase: u.phase };
+  // Without rows ("waiting", "idle", the start of "scanning") the ones on screen stay.
+  S.steps[u.step] = u.phase === "ready" ? u : { ...old, phase: u.phase, ...(u.items && { items: u.items, at: u.at }) };
   if (u.phase === "ready" && old.items && u.items) { const ids = new Set(u.items.map(i => i.id)); for (const v of Object.values(S.view)) for (const i of old.items) if (!ids.has(i.id)) v.sel.delete(i.id); }
   update();
 });

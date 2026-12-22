@@ -125,7 +125,7 @@ public partial class MainWindow : Window
     async Task<object> Status()
     {
         var (disk, bin) = await Task.Run(() => (Engine.Disk(), Engine.BinBytes()));
-        return new { disk, binBytes = bin, history = Engine.History.Entries, lifetimeBytes = Engine.History.LifetimeBytes, nextClean = Engine.NextAutoClean() };
+        return new { disk, drives = Drives.Local(), systemRoot = Path.GetPathRoot(Environment.GetFolderPath(Environment.SpecialFolder.Windows)), binBytes = bin, history = Engine.History.Entries, lifetimeBytes = Engine.History.LifetimeBytes, nextClean = Engine.NextAutoClean() };
     }
 
     async void OnMessage(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
@@ -163,6 +163,7 @@ public partial class MainWindow : Window
                 var now = Engine.Patch(a);
                 if (now.LaunchAtLogin != before.LaunchAtLogin) Shell.LaunchAtSignIn(now.LaunchAtLogin);
                 Look();
+                if (now.Drive != before.Drive) PushStatus();
                 return new { settings = now, lang = Engine.Lang, nextClean = Engine.NextAutoClean() };
             case "scan":
                 await Engine.ScanAsync([.. Strings(a, "steps").Select(Enum.Parse<ScanStep>)]);
@@ -171,7 +172,8 @@ public partial class MainWindow : Window
             case "stop": Engine.Stop(); return null;
             case "inUse": return Engine.InUse(Strings(a, "ids"));
             case "clean":
-                var report = await Engine.CleanAsync(Strings(a, "ids"), a.GetProperty("source").GetString()!);
+                var report = await Engine.CleanAsync(Strings(a, "ids"), a.GetProperty("source").GetString()!,
+                    a.TryGetProperty("permanent", out var p) && p.ValueKind == JsonValueKind.True);
                 return new { report, status = await Status() };
             case "uninstallPlan": return await Engine.PlanUninstallAsync(Strings(a, "ids"));
             case "uninstall":
